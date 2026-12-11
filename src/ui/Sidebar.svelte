@@ -1,0 +1,66 @@
+<script lang="ts">
+	import type { Route } from '../state/content';
+	import type { ViewState } from '../state/viewState.svelte';
+	import { icon, type Host } from './dom';
+
+	let { view, host }: { view: ViewState; host: Host } = $props();
+
+	function active(route: Route): boolean {
+		const current = view.route;
+		if (current.type !== route.type) return false;
+		if (current.type === 'project') return current.path === (route as typeof current).path;
+		if (current.type === 'perspective') return current.id === (route as typeof current).id;
+		return true;
+	}
+</script>
+
+{#snippet item(route: Route, name: string, iconName: string, count: number)}
+	<button class="purist-nav" class:is-active={active(route)} onclick={() => view.go(route)}>
+		<span class="purist-nav-icon" use:icon={iconName}></span>
+		<span class="purist-nav-name">{name}</span>
+		{#if count > 0}<span class="purist-count">{count}</span>{/if}
+	</button>
+{/snippet}
+
+<nav class="purist-sidebar">
+	{@render item({ type: 'inbox' }, 'Inbox', 'inbox', view.inboxCount)}
+	{@render item({ type: 'upcoming' }, 'Upcoming', 'calendar-days', view.dueCount)}
+
+	<div class="purist-heading">
+		<span>Perspectives</span>
+		<button
+			class="clickable-icon"
+			aria-label="New perspective"
+			use:icon={'plus'}
+			onclick={() => host.editPerspective(null)}
+		></button>
+	</div>
+	{#each view.settings.perspectives as perspective (perspective.id)}
+		{@render item({ type: 'perspective', id: perspective.id }, perspective.name, perspective.icon, 0)}
+	{/each}
+
+	<div class="purist-heading">
+		<span>Projects</span>
+		{#if view.settings.newProjectChoice.trim()}
+			<button class="clickable-icon" aria-label="New project" use:icon={'plus'} onclick={() => host.newProject()}
+			></button>
+		{/if}
+	</div>
+	{#each view.areas as group (group.area)}
+		<div class="purist-area">{group.area ?? 'No area'}</div>
+		{#each group.rows as row (row.project.path)}
+			<button
+				class="purist-nav purist-project"
+				class:is-active={active({ type: 'project', path: row.project.path })}
+				class:is-on-hold={row.onHold}
+				style:--purist-depth={row.depth}
+				onclick={() => view.go({ type: 'project', path: row.project.path })}
+			>
+				<span class="purist-nav-name">{row.project.name}</span>
+				{#if row.stalled}
+					<span class="purist-stalled" aria-label="Stalled: no next action"></span>
+				{/if}
+			</button>
+		{/each}
+	{/each}
+</nav>

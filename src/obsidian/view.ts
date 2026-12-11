@@ -1,0 +1,174 @@
+// The Purist tab: mounts the layout and routes keys, menus and navigation.
+
+import { ItemView, Menu, Platform, Scope, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { mount, unmount } from 'svelte';
+import { displayBinding, LIST_ACTIONS, matchAction, type ListAction } from '../data/keys';
+import type { Route } from '../state/content';
+import { ViewState } from '../state/viewState.svelte';
+import App from '../ui/App.svelte';
+import type { Host } from '../ui/dom';
+import type PuristPlugin from '../main';
+import { PerspectiveModal } from './perspectiveModal';
+
+export const VIEW_TYPE = 'purist-view';
+
+const isApple = () => Platform.isMacOS || Platform.isIosApp;
+
+export class PuristView extends ItemView {
+	private component: Record<string, unknown> | null = null;
+	private state: ViewState | null = null;
+	private route: Route = { type: 'inbox' };
+
+	constructor(
+		leaf: WorkspaceLeaf,
+		private readonly plugin: PuristPlugin,
+	) {
+		super(leaf);
+		// Opening a note must never replace this tab.
+		this.navigation = false;
+		this.scope = new Scope(this.app.scope);
+		this.scope.register(null, null, (event) => this.onKey(event));
+	}
+
+	getViewType(): string {
+		return VIEW_TYPE;
+	}
+
+	getDisplayText(): string {
+		return 'Purist';
+	}
+
+	override getIcon(): string {
+		return 'circle-check-big';
+	}
+
+	override getState(): Record<string, unknown> {
+		return { route: this.state?.route ?? this.route };
+	}
+
+	override async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		const route = (state as { route?: Route } | null)?.route;
+		if (route?.type) {
+			this.route = route;
+			if (this.state) this.state.route = route;
+		}
+		await super.setState(state, result);
+	}
+
+	override async onOpen(): Promise<void> {
+		const plugin = this.plugin;
+		const state = new ViewState(plugin.store, plugin.actions, () => plugin.settings);
+		state.route = this.route;
+		this.state = state;
+
+		const host: Host = {
+			isMobile: Platform.isMobile,
+			openLink: (target, from) => void this.app.workspace.openLinkText(target, from, 'tab'),
+			processInbox: () => plugin.processInbox(),
+			newProject: () => {
+				void plugin.actions.newProject().then((file) => {
+					if (file) state.go({ type: 'project', path: file.path });
+				});
+			},
+			editPerspective: (id) => {
+				new PerspectiveModal(this.app, plugin, id, (saved) => {
+					if (saved) state.go({ type: 'perspective', id: saved });
+					else if (state.route.type === 'perspective' && state.route.id === id) state.go({ type: 'inbox' });
+				}).open();
+			},
+			taskMenu: (event) => this.taskMenu(event),
+			toggleShowOnStartDay: () => {
+				plugin.settings.showOnStartDay = !plugin.settings.showOnStartDay;
+				void plugin.saveSettings();
+			},
+		};
+
+		this.contentEl.empty();
+		this.contentEl.addClass('purist-view');
+		this.contentEl.tabIndex = -1;
+		this.component = mount(App, { target: this.contentEl, props: { view: state, host } });
+
+		// Clicking a button must not move focus onto it, or Space and Enter would
+		// press it again instead of acting on the selected tasks.
+		this.registerDomEvent(this.contentEl, 'mousedown', (event) => {
+			if (!(event.target as HTMLElement).closest('button')) return;
+			event.preventDefault();
+			this.focus();
+		});
+		// Keep keyboard focus inside the view after a click on empty space or a row.
+		this.registerDomEvent(this.contentEl, 'click', () => {
+			if (!this.contentEl.contains(this.contentEl.doc.activeElement)) this.focus();
+		});
+		this.registerEvent(
+			this.app.workspace.on('active-leaf-change', (leaf) => {
+				if (leaf !== this.leaf) return;
+				void plugin.store.reload();
+				window.setTimeout(() => this.focus());
+			}),
+		);
+		this.registerInterval(window.setInterval(() => state.checkDate(), 60_000));
+	}
+
+	override async onClose(): Promise<void> {
+		if (this.component) void unmount(this.component);
+		this.component = null;
+		this.route = this.state?.route ?? this.route;
+		this.state?.dispose();
+		this.state = null;
+	}
+
+	private focus(): void {
+		this.contentEl.focus({ preventScroll: true });
+	}
+
+	private onKey(event: KeyboardEvent): false | void {
+		const state = this.state;
+		if (!state || event.isComposing) return;
+		const target = event.target as HTMLElement | null;
+		// Only while Purist has focus, and never while typing.
+		if (target && target !== target.ownerDocument.body && !this.containerEl.contains(target)) return;
+		if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+		const action = matchAction(event, this.plugin.settings.keys, LIST_ACTIONS, isApple());
+		if (!action) return;
+		// A button reached with Tab keeps its own Space and Enter. (Clicked buttons
+		// never take focus: see onOpen.)
+		if (target?.closest('button') && (event.key === 'Enter' || event.key === ' ')) return;
+		event.preventDefault();
+		state.perform(action);
+		return false;
+	}
+
+	/** The touch and right-click equivalent of every task key. */
+	private taskMenu(event: MouseEvent): void {
+		const state = this.state;
+		if (!state) return;
+		const tasks = state.selectedTasks();
+		if (!tasks.length) return;
+		const menu = new Menu();
+		const keys = this.plugin.settings.keys;
+		const add = (action: ListAction, icon: string, title: string = LIST_ACTIONS[action]) =>
+			menu.addItem((item) => {
+				const hint = Platform.isMobile ? '' : displayBinding(keys[action], isApple());
+				item.setTitle(hint ? `${title}  ${hint}` : title)
+					.setIcon(icon)
+					.onClick(() => state.perform(action));
+			});
+		add('complete', 'check');
+		add('move', 'folder-input');
+		if (tasks.length === 1) {
+			add('edit', 'pencil');
+			add('jump', 'arrow-up-right');
+			if (this.plugin.actions.canCreateProjects) {
+				menu.addItem((item) =>
+					item
+						.setTitle('Turn into project')
+						.setIcon('folder-plus')
+						.onClick(() => void this.plugin.actions.taskToProject(tasks[0]!)),
+				);
+			}
+		}
+		menu.addSeparator();
+		add('cancel', 'x');
+		menu.showAtMouseEvent(event);
+	}
+}

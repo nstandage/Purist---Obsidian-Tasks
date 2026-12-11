@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'vitest';
+import { bindingFor, DEFAULT_BINDINGS, keyConflicts, LIST_ACTIONS, matchAction, PROCESS_ACTIONS } from '../src/data/keys';
+import { click, only, reselect, step } from '../src/data/selection';
+import {
+	availableTasks,
+	groupTasks,
+	inboxTasks,
+	projectList,
+	projectView,
+	upcomingSections,
+} from '../src/data/selectors';
+import { loadSettings } from '../src/data/settings';
+import type { Project } from '../src/data/types';
+import { layout, task, TODAY } from './fakes';
+
+function project(name: string, extra: Partial<Project> = {}): Project {
+	return {
+		path: `4. Projects/${name}.md`,
+		name,
+		status: 'active',
+		area: 'Home',
+		parentPath: null,
+		sequential: false,
+		ongoing: false,
+		...extra,
+	};
+}
+const projects = (...list: Project[]) => new Map(list.map((p) => [p.path, p]));
+
+describe('inbox', () => {
+	it('is every task outside project notes and excluded folders, inbox file first', () => {
+		const list = inboxTasks(
+			[
+				task({ path: '1. Journals/a.md', linkedProjects: ['4. Projects/Car.md'] }),
+				task({ path: '4. Projects/Car.md' }),
+				task({ path: 'Templates/Weekly.md' }),
+				task({ path: 'Weekly Plans/w.md' }),
+				task({ path: '6. Lists/Inbox.md', due: '2027-01-01' }),
+			],
+			layout,
+		);
+		expect(list.map((t) => t.path)).toEqual(['6. Lists/Inbox.md', '1. Journals/a.md']);
+	});
+});
+
+describe('upcoming', () => {
+	const tasks = [
+		task({ line: 1, due: '2026-12-01' }),
+		task({ line: 2, due: TODAY }),
+		task({ line: 3, due: '2026-12-11' }),
+		task({ line: 4, due: '2027-01-02' }),
+		task({ line: 5, start: TODAY }),
+		task({ line: 6, scheduled: '2026-12-15' }),
+		task({ line: 7, start: '2026-12-01' }),
+		task({ line: 8, path: 'Templates/t.md', due: TODAY }),
+	];
+
+	it('places by due date only', () => {
+		const sections = upcomingSections(tasks, TODAY, layout, false);
+		expect(sections.map((s) => s.title).slice(0, 3)).toEqual(['Overdue', 'Today', 'Tomorrow']);
+		expect(sections.map((s) => s.tasks.map((t) => t.line))).toEqual([[1], [2], [3], [4]]);
+	});
+
+	it('can show start- and scheduled-only tasks on that one day', () => {
+		const sections = upcomingSections(tasks, TODAY, layout, true);
+		expect(sections.map((s) => [s.key, s.tasks.map((t) => t.line)])).toEqual([
+			['overdue', [1]],
+			[TODAY, [2, 5]],
+			['2026-12-11', [3]],
+			['2026-12-15', [6]],
+			['2027-01-02', [4]],
+		]);
+	});
+});
+
+describe('only available', () => {
+	const sequential = project('Seq', { sequential: true });
+	const held = project('Held', { status: 'on-hold' });
+	const all = [
+		task({ path: sequential.path, line: 1 }),
+		task({ path: sequential.path, line: 2 }),
+		task({ path: sequential.path, line: 3, due: TODAY }),
+		task({ path: held.path, line: 1 }),
+		task({ line: 1, start: '2026-12-11' }),
+		task({ line: 2, blocked: true }),
+		task({ line: 3, start: '2027-01-01', due: '2026-12-01', blocked: true }),
+		task({ line: 4 }),
+	];
+
+	it('applies each rule, and due or overdue always shows', () => {
+		const out = availableTasks(all, all, projects(sequential, held), TODAY, layout);
+		expect(out.map((t) => t.key)).toEqual([
+			`${sequential.path}:1`,
+			`${sequential.path}:3`,
+			'6. Lists/Inbox.md:3',
+			'6. Lists/Inbox.md:4',
+		]);
+	});
+
+	it('judges "first open task" against all open tasks, not just the matches', () => {
+		expect(availableTasks([all[1]!], all, projects(sequential), TODAY, layout)).toEqual([]);
+	});
+});
+
+describe('grouping', () => {
+	const car = project('Car');
+	const list = [
+		task({ line: 1, due: '2026-12-20', tags: ['#task', '#a', '#b'], priority: 1 }),
+		task({ line: 2, path: car.path }),
+		task({ line: 3, due: '2026-12-01', linkedProjects: [car.path] }),
+	];
+	const titles = (by: Parameters<typeof groupTasks>[1]) =>
+		groupTasks(list, by, projects(car), TODAY, '#task').map((s) => s.title);
+
+	it('names and orders groups', () => {
+		expect(titles('none')).toEqual(['']);
+		expect(titles('dueStatus')).toEqual(['Overdue', 'Later', 'No due date']);
+		expect(titles('project')).toEqual(['Car', 'No project']);
+		expect(titles('area')).toEqual(['Home', 'No area']);
+		expect(titles('priority')).toEqual(['High', 'No priority']);
+		expect(titles('tag')).toEqual(['#a', '#b', 'No tags']);
+		expect(titles('folder')).toEqual(['4. Projects', '6. Lists']);
+		expect(titles('dueDate')).toHaveLength(3);
+	});
+});
+
+describe('project list and view', () => {
+	const parent = project('Parent', { area: 'Work' });
+	const child = project('Child', { area: 'Work', parentPath: parent.path, ongoing: true });
+	const held = project('Held', { status: 'on-hold' });
+	const done = project('Done', { status: 'completed' });
+	const all = projects(child, held, parent, done);
+
+	it('groups by area, indents by parent and marks stalled', () => {
+		const groups = projectList(all, [], layout);
+		expect(groups.map((g) => g.area)).toEqual(['Home', 'Work']);
+		expect(groups[1]!.rows.map((r) => [r.project.name, r.depth, r.stalled])).toEqual([
+			['Parent', 0, true],
+			['Child', 1, false],
+		]);
+		expect(groups[0]!.rows[0]).toMatchObject({ onHold: true, stalled: false });
+	});
+
+	it('shows tasks in note order with depth, dimming, and linked tasks', () => {
+		const p = project('P', { sequential: true });
+		const open = [
+			task({ path: p.path, line: 5, raw: '\t\t- [ ] c' }),
+			task({ path: p.path, line: 3, raw: '- [ ] a' }),
+			task({ path: p.path, line: 4, raw: '\t- [ ] b' }),
+			task({ path: p.path, line: 6, raw: '- [ ] d' }),
+			task({ path: '1. Journals/j.md', linkedProjects: [p.path] }),
+			task({ path: 'Templates/t.md', linkedProjects: [p.path] }),
+		];
+		const view = projectView(open, p, layout);
+		expect(view.own.map((r) => [r.task.line, r.depth, r.dimmed])).toEqual([
+			[3, 0, false],
+			[4, 1, true],
+			[5, 2, true],
+			[6, 0, true],
+		]);
+		expect(view.linked.map((t) => t.path)).toEqual(['1. Journals/j.md']);
+	});
+});
+
+describe('selection', () => {
+	const order = ['a', 'b', 'c', 'd'];
+
+	it('moves, extends and toggles', () => {
+		let s = step(only(null), order, 1, false);
+		expect(s.keys).toEqual(['a']);
+		s = step(step(s, order, 1, true), order, 1, true);
+		expect(s.keys).toEqual(['a', 'b', 'c']);
+		expect(step(s, order, -1, true).keys).toEqual(['a', 'b']);
+		expect(click(only('a'), order, 'c', true, false).keys).toEqual(['a', 'c']);
+		expect(click(only('b'), order, 'd', false, true).keys).toEqual(['b', 'c', 'd']);
+	});
+
+	it('follows tasks whose lines shifted, or takes the next row', () => {
+		const t = (line: number, raw: string) => ({ key: `f:${line}`, path: 'f', line, raw });
+		const before = [t(1, 'x'), t(2, 'y'), t(3, 'z')];
+		expect(reselect(only('f:3'), before, [t(1, 'y'), t(2, 'z')]).keys).toEqual(['f:2']);
+		expect(reselect(only('f:2'), before, [t(1, 'x'), t(2, 'z')]).keys).toEqual(['f:2']);
+	});
+});
+
+describe('keys', () => {
+	const press = (key: string, extra = {}) => ({
+		key,
+		metaKey: false,
+		ctrlKey: false,
+		altKey: false,
+		shiftKey: false,
+		...extra,
+	});
+
+	it('maps Mod to ⌘ on Apple and Ctrl elsewhere', () => {
+		expect(matchAction(press('z', { metaKey: true }), DEFAULT_BINDINGS, LIST_ACTIONS, true)).toBe('undo');
+		expect(matchAction(press('z', { ctrlKey: true }), DEFAULT_BINDINGS, LIST_ACTIONS, false)).toBe('undo');
+		expect(matchAction(press(' '), DEFAULT_BINDINGS, LIST_ACTIONS, true)).toBe('complete');
+		expect(
+			matchAction(press('P', { metaKey: true, shiftKey: true }), DEFAULT_BINDINGS, PROCESS_ACTIONS, true),
+		).toBe('processNewProject');
+		expect(bindingFor(press('Shift', { shiftKey: true }), true)).toBeNull();
+	});
+
+	it('has no default conflicts and finds new ones per context', () => {
+		expect(keyConflicts(DEFAULT_BINDINGS)).toEqual([]);
+		expect(keyConflicts({ ...DEFAULT_BINDINGS, move: 'space' })).toEqual([]);
+		expect(keyConflicts({ ...DEFAULT_BINDINGS, move: 'Space' })).toEqual([['complete', 'move']]);
+	});
+});
+
+describe('settings', () => {
+	it('fills defaults and repairs perspectives', () => {
+		const s = loadSettings({ inboxFile: 'In.md', perspectives: [{ name: 'Now', groupBy: 'bogus' }] });
+		expect(s.inboxFile).toBe('In.md');
+		expect(s.projectsFolder).toBe('4. Projects');
+		expect(s.perspectives[0]).toMatchObject({ name: 'Now', groupBy: 'none', onlyAvailable: false });
+		expect(s.perspectives[0]!.id).not.toBe('');
+	});
+
+	it('tidies typed paths', () => {
+		const s = loadSettings({ projectsFolder: '/Projects/', excludedFolders: ['Templates/', ' '] });
+		expect(s.projectsFolder).toBe('Projects');
+		expect(s.excludedFolders).toEqual(['Templates']);
+	});
+});

@@ -1,0 +1,259 @@
+// Everything a user can do to tasks, shared by the view, Process Inbox and the
+// commands. Writes run one at a time and each replaces the single undo step.
+
+import { MarkdownView, Notice, TFile, type App } from 'obsidian';
+import { moment } from 'obsidian';
+import {
+	addTask,
+	cancelTasks,
+	completeTasks,
+	moveTaskIntoProject,
+	moveTasks,
+	readBlocks,
+	replaceTask,
+} from '../data/operations';
+import type { PuristSettings } from '../data/settings';
+import { projectNameFrom } from '../data/taskLine';
+import { revert, type FileChange } from '../data/transaction';
+import type { Project, TaskItem, TaskRef } from '../data/types';
+import { pickProject, confirmAction, promptForName } from './modals';
+import { createProject } from './projectCreator';
+import type { TaskStore } from './store';
+import { tasksStatus, type TasksApiV1 } from './tasksPlugin';
+import { ObsidianVault } from './vaultPort';
+
+export class Actions {
+	private readonly vault: ObsidianVault;
+	private lastChange: { label: string; changes: FileChange[] } | null = null;
+	private queue: Promise<unknown> = Promise.resolve();
+	private listeners = new Set<(undoLabel: string | null) => void>();
+	/** Called when something else took the Purist tab's place. */
+	reveal: () => void = () => {};
+
+	constructor(
+		private readonly app: App,
+		private readonly store: TaskStore,
+		private readonly settings: () => PuristSettings,
+	) {
+		this.vault = new ObsidianVault(app);
+	}
+
+	get canCreateProjects(): boolean {
+		return this.settings().newProjectChoice.trim() !== '';
+	}
+
+	onUndoChange(listener: (label: string | null) => void): () => void {
+		this.listeners.add(listener);
+		listener(this.lastChange?.label ?? null);
+		return () => this.listeners.delete(listener);
+	}
+
+	private setUndo(entry: { label: string; changes: FileChange[] } | null): void {
+		this.lastChange = entry;
+		for (const listener of this.listeners) listener(entry?.label ?? null);
+	}
+
+	private api(): TasksApiV1 | null {
+		const status = tasksStatus(this.app);
+		if (status.ok) return status.api;
+		new Notice(status.problem);
+		return null;
+	}
+
+	/** Runs one write after any already in progress. Returns false if it failed. */
+	private write(label: string, work: () => Promise<FileChange[]>): Promise<boolean> {
+		const run = async () => {
+			try {
+				const changes = await work();
+				if (changes.length) {
+					this.setUndo({ label, changes });
+					await this.store.settle(changes.map((c) => c.path));
+				}
+				return true;
+			} catch (error) {
+				new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`, 8000);
+				await this.store.reload();
+				return false;
+			}
+		};
+		const next = this.queue.then(run, run);
+		this.queue = next;
+		return next;
+	}
+
+	private count(label: string, tasks: TaskRef[]): string {
+		return tasks.length === 1 ? label : `${label} ${tasks.length} tasks`;
+	}
+
+	complete(tasks: TaskRef[]): Promise<boolean> {
+		const api = this.api();
+		if (!api || !tasks.length) return Promise.resolve(false);
+		return this.write(this.count('Complete', tasks), () =>
+			completeTasks(
+				this.vault,
+				tasks,
+				(line, path) => api.executeToggleTaskDoneCommand(line, path),
+				this.store.snapshot.config,
+			),
+		);
+	}
+
+	cancel(tasks: TaskRef[]): Promise<boolean> {
+		if (!tasks.length) return Promise.resolve(false);
+		return this.write(this.count('Cancel', tasks), () =>
+			cancelTasks(this.vault, tasks, this.store.snapshot.config, moment().format('YYYY-MM-DD')),
+		);
+	}
+
+	/**
+	 * Opens the Tasks modal and writes the result. False if nothing was changed.
+	 * (If the modal is dismissed with Esc, Tasks never answers, so nothing here
+	 * may be left waiting on it.)
+	 */
+	async edit(task: TaskRef): Promise<TaskRef | null> {
+		const api = this.api();
+		if (!api) return null;
+		const text = await api.editTaskLineModal(task.raw);
+		if (!text) return null;
+		const ok = await this.write('Edit', () => replaceTask(this.vault, task, text));
+		if (!ok) return null;
+		// Where the edited task ended up: the first line that is still open.
+		const lines = text.split('\n');
+		const offset = Math.max(0, lines.findIndex((l) => /\[[ /]\]/.test(l)));
+		return { path: task.path, line: task.line + offset, raw: lines[offset] as string };
+	}
+
+	async add(project: Project | null): Promise<boolean> {
+		const api = this.api();
+		if (!api) return false;
+		const text = await api.createTaskLineModal();
+		if (!text) return false;
+		return this.write('Add task', () => addTask(this.vault, text, project?.path ?? null, this.settings()));
+	}
+
+	moveTo(tasks: TaskRef[], destination: string): Promise<boolean> {
+		if (!tasks.length) return Promise.resolve(false);
+		if (tasks.every((t) => t.path === destination)) {
+			new Notice('Purist: already in that project.');
+			return Promise.resolve(false);
+		}
+		return this.write(this.count('Move', tasks), () =>
+			moveTasks(this.vault, tasks, destination, this.settings()),
+		);
+	}
+
+	pickableProjects(): Project[] {
+		const { activeStatus, onHoldStatus } = this.settings();
+		return [...this.store.snapshot.projects.values()].filter(
+			(p) => p.status === activeStatus || p.status === onHoldStatus,
+		);
+	}
+
+	/** Opens the project picker and moves the tasks to the choice. */
+	async move(tasks: TaskItem[] | (TaskRef & { text: string })[]): Promise<boolean> {
+		if (!tasks.length) return false;
+		const choice = await pickProject(
+			this.app,
+			this.pickableProjects(),
+			this.canCreateProjects,
+			this.settings().onHoldStatus,
+		);
+		if (!choice) return false;
+		if (choice !== 'new') return this.moveTo(tasks, choice.path);
+		// One task becomes the project; several are moved into a new one.
+		if (tasks.length === 1) return this.taskToProject(tasks[0] as TaskItem);
+		const file = await this.newProject();
+		return file ? this.moveTo(tasks, file.path) : false;
+	}
+
+	/** Prompts for a name and creates an empty project. */
+	async newProject(prefill = ''): Promise<TFile | null> {
+		const name = await promptForName(this.app, prefill);
+		if (!name) return null;
+		const safe = projectNameFrom(name);
+		if (!safe) return null;
+		const file = await createProject(this.app, this.settings(), safe);
+		this.reveal();
+		if (file) await this.store.reload();
+		return file;
+	}
+
+	/** Turns a task into a project. The task is untouched unless everything succeeds. */
+	async taskToProject(task: TaskRef & { text: string; id?: string }): Promise<boolean> {
+		if (!this.canCreateProjects) {
+			new Notice('Purist: set a QuickAdd choice in settings to create projects.');
+			return false;
+		}
+		const dependents = task.id
+			? this.store.snapshot.tasks.filter((t) => t.dependsOn.includes(task.id as string))
+			: [];
+		if (dependents.length) {
+			const list = dependents.map((t) => `“${t.text}”`).join(', ');
+			const go = await confirmAction(
+				this.app,
+				'Other tasks depend on this one',
+				`${list} ${dependents.length === 1 ? 'is' : 'are'} blocked by this task. Turning it into a project removes its line, so that link will point at nothing.`,
+				'Continue',
+			);
+			if (!go) return false;
+		}
+		const name = await promptForName(this.app, projectNameFrom(task.text));
+		if (!name) return false;
+		const safe = projectNameFrom(name);
+		if (!safe) return false;
+		let block: Awaited<ReturnType<typeof readBlocks>>[number];
+		try {
+			block = (await readBlocks(this.vault, [task]))[0] as typeof block;
+		} catch (error) {
+			new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
+		}
+		const file = await createProject(this.app, this.settings(), safe);
+		this.reveal();
+		if (!file) return false;
+		return this.write('Turn into project', () =>
+			moveTaskIntoProject(this.vault, block, file.path, this.settings(), this.store.snapshot.config),
+		);
+	}
+
+	undo(): Promise<boolean> {
+		const entry = this.lastChange;
+		if (!entry) {
+			new Notice('Purist: nothing to undo.');
+			return Promise.resolve(false);
+		}
+		const run = async () => {
+			// Another write may have replaced the entry while this one waited.
+			if (this.lastChange !== entry) return false;
+			try {
+				await revert(this.vault, entry.changes);
+				this.setUndo(null);
+				await this.store.settle(entry.changes.map((c) => c.path));
+				new Notice(`Purist: undid “${entry.label}”.`);
+				return true;
+			} catch (error) {
+				new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`, 8000);
+				return false;
+			}
+		};
+		const next = this.queue.then(run, run);
+		this.queue = next;
+		return next;
+	}
+
+	/** Opens the task's note at its line, reusing a tab that already shows it. */
+	async jump(task: TaskRef): Promise<void> {
+		await this.openNote(task.path, task.line);
+	}
+
+	async openNote(path: string, line?: number): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) return;
+		const open = this.app.workspace
+			.getLeavesOfType('markdown')
+			.find((leaf) => leaf.view instanceof MarkdownView && leaf.view.file === file);
+		const leaf = open ?? this.app.workspace.getLeaf('tab');
+		await leaf.openFile(file, { active: true, ...(line === undefined ? {} : { eState: { line } }) });
+		await this.app.workspace.revealLeaf(leaf);
+	}
+}

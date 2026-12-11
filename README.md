@@ -1,1 +1,135 @@
-# Purist---Obsidian-Tasks
+# Purist
+
+A full-tab task manager for Obsidian, built on the [Tasks](https://publish.obsidian.md/tasks/) plugin and modeled on OmniFocus. Tasks stay as Markdown checkbox lines. Tasks does the querying, completion and recurrence; Purist does the display, selection and moving.
+
+## Requirements
+
+- Tasks 8.7.0 or newer.
+- QuickAdd, only if you want to create projects from Purist. Templater if your project template uses it.
+
+One Tasks setting is stored **per device**, so check it on the Mac and again on the iPhone: **allow JavaScript in queries**. Only perspectives that use `filter by function` and the like need it. Purist's own views don't, and project creation works with Templater's "trigger on new file creation" left off.
+
+## Install
+
+```bash
+npm install
+```
+
+```bash
+npm run build
+```
+
+Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/purist/`, then enable Purist under Community plugins. Run **Open Purist**. On iPhone, add that command to Obsidian's navigation bar.
+
+## Using it
+
+The sidebar lists **Inbox**, **Upcoming**, your perspectives, then projects by area. An orange dot marks a stalled project (active, not ongoing, no open tasks).
+
+| Key | In a list |
+|---|---|
+| ↑ ↓ | Move selection |
+| ⇧↑ ⇧↓, ⌘click, ⇧click | Select several |
+| Space | Complete |
+| M | Move to a project |
+| ⌫ | Cancel (`[-]`, never delete) |
+| ↵ or double-click | Edit in the Tasks modal |
+| N | Add a task |
+| O | Jump to the line in its note |
+| ⌘Z | Undo Purist's last action |
+
+| Key | Process Inbox |
+|---|---|
+| ↵ | Move to the chosen project |
+| ⌘↵ | Edit details, then move |
+| ⌘⇧P | Turn the task into a project |
+| ⌘→ | Skip |
+| ⌘D | Complete |
+| ⌘⌫ | Cancel |
+
+All keys can be changed in Purist's settings, which flags conflicts. Every action is also in the row's **…** menu (or right-click).
+
+Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has a default hotkey.
+
+### Behaviour worth knowing
+
+- **Writes are checked.** If a line changed since Purist read it, nothing is written. A move writes the destination first, and is rolled back if the source then fails.
+- **Cancelling a recurring task ends it.** No next occurrence is created, the same as Tasks' own "set status to cancelled" command. (Unlike that command, Purist leaves the other fields in their original order.)
+- **Undo is one level.** It refuses if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
+- **A cancelled project template** (a `status` or `area` of `null`) leaves your task untouched. The half-made note stays so you can finish or delete it.
+- **Excluded folders** are left out of Inbox, Upcoming and project views. A perspective shows whatever its query matches.
+- A project note with no `status` is not listed, but counts as active for "Only available".
+
+## Perspectives
+
+A perspective is a Tasks query plus a **Group by** and an **Only available** switch. `hide`, `show`, `short mode` and `group by` lines in the query have no effect.
+
+"Only available" already covers future start dates, blocked tasks, inactive projects and sequential order, so most queries need no JavaScript:
+
+| Name | Query | Group by | Only available |
+|---|---|---|---|
+| Now | `not done` / `tags do not include #context/waiting` / `tags do not include #context/hold` / `sort by due` | None | on |
+| Waiting | `not done` / `tags include #context/waiting` | Project | off |
+| Errands | `not done` / `tags include #context/errand` | None | on |
+| Due soon | `not done` / `due before in 15 days` / `sort by due` | Due status | off |
+| One area | `not done` / `filter by function task.file.property('area') === '[[Your Area]]'` | Project | on |
+
+(Each ` / ` is a new line. Add `path does not include Templates` if your templates hold tasks.)
+
+## Development
+
+| Path | Holds |
+|---|---|
+| `src/data/` | Selection, grouping and every write. Plain TypeScript, no Obsidian or Svelte |
+| `src/obsidian/` | Tasks, vault, QuickAdd, modals, view and settings |
+| `src/state/` | What a tab is showing and what is selected |
+| `src/ui/` | Svelte 5 layout (desktop columns, phone stack) |
+
+```bash
+npm test
+```
+
+```bash
+npm run build
+```
+
+### Testing in Obsidian
+
+**Never develop against a real vault.** These scripts work on a copy in `./test-vault` (git-ignored) with LiveSync left out and Sync off.
+
+```bash
+scripts/make-test-vault.sh "/path/to/your/vault"
+```
+
+```bash
+scripts/test-obsidian.sh
+```
+
+The second opens a separate Obsidian with its own profile. On first run: trust the vault, close the Settings window, and allow JavaScript in Tasks queries. Then, in another terminal:
+
+```bash
+npm run build && npm run test-vault && node scripts/e2e.mjs
+```
+
+`e2e.mjs` drives the real Tasks, QuickAdd and Templater with real key events. It expects a project template that asks for status then area, `## Actions` and `## Ideas & Notes` headings, and the default Purist settings.
+
+To throw the copy away, quit the test Obsidian and delete both folders (they hold a full copy of your notes and are git-ignored):
+
+```bash
+rm -rf test-vault .obsidian-test-profile
+```
+
+## Spike results (December 2026; Tasks 8.7.0, QuickAdd 2.21.0, Templater 2.27.0)
+
+- `queryTasks` runs `filter by function` with `task.file.property` and `query.allTasks`, **once JavaScript is enabled** and a note path is passed.
+- `executeChoice(name, { value })` skips QuickAdd's name prompt; the Templater template still asks for status and area. The call resolves after the template finishes.
+- `originalMarkdown` keeps the `\r` of CRLF files; `lineNumber` is 0-based.
+- Dismissing the Tasks edit modal with Esc never resolves its promise.
+
+## Not yet verified
+
+- **A real iPhone.** The phone layout was checked only with Obsidian's mobile emulation on the Mac.
+- Windows and Linux.
+
+## Before any release
+
+The name "Purist" and the id `purist` were not in the community plugin list on 10 December 2026; check again, and add a license.

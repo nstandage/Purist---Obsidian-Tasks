@@ -1,0 +1,11 @@
+node_modules/
+test-vault/
+main.js
+*.log
+.DS_Store
+.obsidian-test-profile/
+
+# Private notes and local env, never published
+Purist build brief.md
+.env
+.env.*

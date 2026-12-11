@@ -1,0 +1,23 @@
+{
+	"name": "purist",
+	"version": "0.1.0",
+	"description": "A full-tab task manager on top of the Obsidian Tasks plugin.",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "node esbuild.config.mjs --watch",
+		"build": "npm run check && node esbuild.config.mjs",
+		"check": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run",
+		"test-vault": "node scripts/install-test-vault.mjs"
+	},
+	"devDependencies": {
+		"esbuild": "^0.28.2",
+		"esbuild-svelte": "^0.9.5",
+		"obsidian": "^1.16.0",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^5.9.3",
+		"vitest": "^5.1.2"
+	}
+}
