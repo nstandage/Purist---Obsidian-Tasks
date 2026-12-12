@@ -9,7 +9,9 @@
 		"build": "npm run check && node esbuild.config.mjs",
 		"check": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
 		"test": "vitest run",
-		"test-vault": "node scripts/install-test-vault.mjs"
+		"test-vault": "node scripts/install-test-vault.mjs",
+		"version": "node scripts/version-bump.mjs && git add manifest.json versions.json",
+		"release": "node scripts/release.mjs"
 	},
 	"devDependencies": {
 		"esbuild": "^0.28.2",

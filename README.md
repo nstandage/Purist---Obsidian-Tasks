@@ -11,15 +11,24 @@ One Tasks setting is stored **per device**, so check it on the Mac and again on 
 
 ## Install
 
-```bash
-npm install
-```
+Purist is not in the community plugin list yet. Install it with [BRAT](https://github.com/TfTHacker/obsidian42-brat), which also keeps it updated:
+
+1. Install and enable **BRAT** from Community plugins.
+2. Run **BRAT: Add a beta plugin for testing** and enter this repository's GitHub URL.
+3. Enable Purist under Community plugins. Run **Open Purist**. On iPhone, add that command to Obsidian's navigation bar.
+
+BRAT checks for new releases when Obsidian starts, or on demand with **BRAT: Check for updates to all beta plugins**.
+
+To install by hand instead, run `npm install && npm run build` and copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/purist/`.
+
+### Releasing
 
 ```bash
-npm run build
+npm run release            # 0.1.0 → 0.1.1
+npm run release -- minor   # 0.1.0 → 0.2.0
 ```
 
-Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/purist/`, then enable Purist under Community plugins. Run **Open Purist**. On iPhone, add that command to Obsidian's navigation bar.
+This tests, builds, bumps the version in `package.json`, `manifest.json` and `versions.json`, then commits, tags and pushes. The tag starts a GitHub Action that attaches `main.js`, `manifest.json` and `styles.css` to a release.
 
 ## Using it
 
