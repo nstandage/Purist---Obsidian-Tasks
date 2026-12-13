@@ -63,6 +63,15 @@
 		{/each}
 	{/if}
 
+	{#if view.tags.length}
+		{@render heading('tags', 'Tags')}
+		{#if !view.collapsed.includes('tags')}
+			{#each view.tags as entry (entry.tag.toLowerCase())}
+				{@render item({ type: 'tag', tag: entry.tag }, entry.name, 'tag', entry.count)}
+			{/each}
+		{/if}
+	{/if}
+
 	{@render heading('projects', 'Projects', addProject)}
 	{#if !view.collapsed.includes('projects')}
 		{#each view.areas as group (group.area)}
@@ -82,14 +91,5 @@
 				</button>
 			{/each}
 		{/each}
-	{/if}
-
-	{#if view.tags.length}
-		{@render heading('tags', 'Tags')}
-		{#if !view.collapsed.includes('tags')}
-			{#each view.tags as entry (entry.tag.toLowerCase())}
-				{@render item({ type: 'tag', tag: entry.tag }, entry.name, 'tag', entry.count)}
-			{/each}
-		{/if}
 	{/if}
 </nav>

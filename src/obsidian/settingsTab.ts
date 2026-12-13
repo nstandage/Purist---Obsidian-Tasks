@@ -103,7 +103,7 @@ export class PuristSettingTab extends PluginSettingTab {
 		heading('Tags');
 		this.text(
 			'Parent tag',
-			'Tags nested under this one (such as #context/waiting) are listed in the sidebar below Projects, without the parent. Leave blank to hide the section.',
+			'Tags nested under this one (such as #context/waiting) are listed in the sidebar above Projects, without the parent. Leave blank to hide the section.',
 			'tagsParent',
 		);
 
