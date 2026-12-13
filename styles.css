@@ -20,12 +20,35 @@
 
 /* Sidebar */
 .purist-sidebar {
+	display: flex;
+	flex-direction: column;
 	width: 260px;
 	flex-shrink: 0;
-	overflow-y: auto;
-	padding: var(--size-4-3) var(--size-4-2);
+	overflow: hidden;
 	background: var(--background-secondary);
 	border-right: 1px solid var(--background-modifier-border);
+}
+.purist /* Inbox through Tags stay put; Projects scrolls underneath. The top part only
+   scrolls when the window is too short to show it. */
+.purist-sidebar-top {
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: 60%;
+	overflow-y: auto;
+	padding: var(--size-4-3) var(--size-4-2) 0;
+}
+.purist-sidebar-projects {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-height: 0;
+	padding: 0 var(--size-4-2);
+}
+.purist-sidebar-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding-bottom: var(--size-4-3);
 }
 .purist button.purist-nav,
 .purist-process button.purist-nav {
@@ -268,8 +291,19 @@
 
 /* Narrow (phone) layout: one full-width column at a time. */
 .purist.is-narrow .purist-sidebar {
+	display: block;
 	width: 100%;
+	overflow-y: auto;
 	border-right: none;
+}
+/* One scroll for the whole sidebar on a phone. */
+.purist.is-narrow .purist-sidebar-top,
+.purist.is-narrow .purist-sidebar-list {
+	max-height: none;
+	overflow: visible;
+}
+.purist.is-narrow .purist-sidebar-projects {
+	display: block;
 }
 .purist.is-narrow .purist-header {
 	padding-left: var(--size-4-2);
@@ -303,7 +337,7 @@
 }
 /* Clear Obsidian's floating mobile navigation bar. */
 .is-mobile .purist-list,
-.is-mobile .purist-sidebar {
+.is-mobile .purist-sidebar-list {
 	padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 }
 
