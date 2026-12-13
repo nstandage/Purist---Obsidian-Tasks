@@ -1,7 +1,7 @@
 {
 	"id": "purist",
 	"name": "Purist",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"minAppVersion": "1.13.1",
 	"description": "A full-tab task manager on top of the Tasks plugin, modeled on OmniFocus.",
 	"author": "Nathan Standage",
