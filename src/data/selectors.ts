@@ -272,3 +272,53 @@ export function projectView(
 		.sort(byFileOrder);
 	return { own, linked };
 }
+
+export interface TagEntry {
+	/** The tag as written on the task, with its `#`. */
+	tag: string;
+	/** The tag without the parent: `waiting` for `#context/waiting`. */
+	name: string;
+	count: number;
+}
+
+function tagPrefix(parent: string): string {
+	return `#${parent.replace(/^#+|\/+$/g, '')}/`.toLowerCase();
+}
+
+/** Whether a task has the tag or one nested under it. Tags are not case sensitive. */
+function hasTag(task: TaskItem, tag: string): boolean {
+	const wanted = tag.toLowerCase();
+	return task.tags.some((t) => {
+		const lower = t.toLowerCase();
+		return lower === wanted || lower.startsWith(`${wanted}/`);
+	});
+}
+
+/** Open tasks with the tag or a tag nested under it, in file order. Excluded folders are left out. */
+export function tasksWithTag(tasks: TaskItem[], tag: string, layout: VaultLayout): TaskItem[] {
+	return tasks.filter((t) => !isExcluded(t.path, layout) && hasTag(t, tag)).sort(byFileOrder);
+}
+
+/** Tags nested under `parent` on open tasks, for the sidebar. The parent itself is not listed. */
+export function nestedTags(tasks: TaskItem[], parent: string, layout: VaultLayout): TagEntry[] {
+	const prefix = tagPrefix(parent);
+	if (prefix === '#/') return [];
+	const found = new Map<string, TagEntry>();
+	for (const task of tasks) {
+		if (isExcluded(task.path, layout)) continue;
+		for (const tag of task.tags) {
+			const lower = tag.toLowerCase();
+			if (!lower.startsWith(prefix) || lower.length === prefix.length || found.has(lower)) continue;
+			found.set(lower, { tag, name: tag.slice(prefix.length), count: 0 });
+		}
+	}
+	const entries = [...found.values()];
+	for (const entry of entries) entry.count = tasksWithTag(tasks, entry.tag, layout).length;
+	return entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** The tag without its parent, for a title. */
+export function tagName(tag: string, parent: string): string {
+	const prefix = tagPrefix(parent);
+	return prefix !== '#/' && tag.toLowerCase().startsWith(prefix) ? tag.slice(prefix.length) : tag;
+}

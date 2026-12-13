@@ -18,6 +18,7 @@ export class PuristView extends ItemView {
 	private component: Record<string, unknown> | null = null;
 	private state: ViewState | null = null;
 	private route: Route = { type: 'inbox' };
+	private collapsed: string[] = [];
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -43,14 +44,18 @@ export class PuristView extends ItemView {
 	}
 
 	override getState(): Record<string, unknown> {
-		return { route: this.state?.route ?? this.route };
+		return { route: this.state?.route ?? this.route, collapsed: this.state?.collapsed ?? this.collapsed };
 	}
 
 	override async setState(state: unknown, result: ViewStateResult): Promise<void> {
-		const route = (state as { route?: Route } | null)?.route;
-		if (route?.type) {
-			this.route = route;
-			if (this.state) this.state.route = route;
+		const saved = state as { route?: Route; collapsed?: unknown } | null;
+		if (saved?.route?.type) {
+			this.route = saved.route;
+			if (this.state) this.state.route = saved.route;
+		}
+		if (Array.isArray(saved?.collapsed)) {
+			this.collapsed = saved.collapsed.filter((s): s is string => typeof s === 'string');
+			if (this.state) this.state.collapsed = this.collapsed;
 		}
 		await super.setState(state, result);
 	}
@@ -59,6 +64,7 @@ export class PuristView extends ItemView {
 		const plugin = this.plugin;
 		const state = new ViewState(plugin.store, plugin.actions, () => plugin.settings);
 		state.route = this.route;
+		state.collapsed = this.collapsed;
 		this.state = state;
 
 		const host: Host = {
@@ -113,6 +119,7 @@ export class PuristView extends ItemView {
 		if (this.component) void unmount(this.component);
 		this.component = null;
 		this.route = this.state?.route ?? this.route;
+		this.collapsed = this.state?.collapsed ?? this.collapsed;
 		this.state?.dispose();
 		this.state = null;
 	}

@@ -82,6 +82,32 @@
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
 }
+.purist button.purist-heading-toggle {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: flex-start;
+	gap: var(--size-2-2);
+	height: auto;
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+	color: inherit;
+	font: inherit;
+	text-transform: inherit;
+	letter-spacing: inherit;
+	cursor: pointer;
+}
+.purist button.purist-heading-toggle:hover {
+	color: var(--text-normal);
+}
+.purist-chevron {
+	display: flex;
+}
+.purist-chevron .svg-icon {
+	width: 14px;
+	height: 14px;
+}
 .purist-area {
 	margin: var(--size-4-2) var(--size-4-2) var(--size-2-1);
 	color: var(--text-faint);

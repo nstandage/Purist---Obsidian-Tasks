@@ -5,8 +5,11 @@ import {
 	availableTasks,
 	groupTasks,
 	inboxTasks,
+	nestedTags,
 	projectList,
 	projectView,
+	tagName,
+	tasksWithTag,
 	upcomingSections,
 } from '../src/data/selectors';
 import { loadSettings } from '../src/data/settings';
@@ -223,5 +226,49 @@ describe('settings', () => {
 		const s = loadSettings({ projectsFolder: '/Projects/', excludedFolders: ['Templates/', ' '] });
 		expect(s.projectsFolder).toBe('Projects');
 		expect(s.excludedFolders).toEqual(['Templates']);
+	});
+});
+
+describe('tags', () => {
+	const tasks = [
+		task({ line: 1, tags: ['#task', '#context/waiting'] }),
+		task({ line: 2, tags: ['#context/Waiting', '#context/home'] }),
+		task({ line: 3, tags: ['#context'] }),
+		task({ line: 4, tags: ['#contexts/other', '#home'] }),
+		task({ line: 5, tags: ['#context/work/office'] }),
+		task({ path: 'Templates/t.md', tags: ['#context/template'] }),
+	];
+
+	it('lists only tags nested under the parent, without the parent, sorted', () => {
+		expect(nestedTags(tasks, 'context', layout).map((e) => [e.name, e.count])).toEqual([
+			['home', 1],
+			['waiting', 2],
+			['work/office', 1],
+		]);
+	});
+
+	it('lists nothing without a parent', () => {
+		expect(nestedTags(tasks, '', layout)).toEqual([]);
+	});
+
+	it('uses another parent tag', () => {
+		expect(nestedTags([task({ tags: ['#area/health'] })], 'area', layout).map((e) => e.name)).toEqual(['health']);
+	});
+
+	it('finds tasks by tag ignoring case and including nested tags', () => {
+		expect(tasksWithTag(tasks, '#context/waiting', layout).map((t) => t.line)).toEqual([1, 2]);
+		expect(tasksWithTag(tasks, '#context/work', layout).map((t) => t.line)).toEqual([5]);
+		expect(tasksWithTag(tasks, '#context/template', layout)).toEqual([]);
+	});
+
+	it('names a tag without its parent', () => {
+		expect(tagName('#context/waiting', 'context')).toBe('waiting');
+		expect(tagName('#other/x', 'context')).toBe('#other/x');
+	});
+
+	it('cleans the parent setting', () => {
+		expect(loadSettings({ tagsParent: ' #context/ ' }).tagsParent).toBe('context');
+		expect(loadSettings({}).tagsParent).toBe('context');
+		expect(loadSettings({ tagsParent: '' }).tagsParent).toBe('');
 	});
 });

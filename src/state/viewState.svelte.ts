@@ -2,7 +2,7 @@
 
 import type { ListAction } from '../data/keys';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
-import { inboxTasks, projectList, upcomingSections } from '../data/selectors';
+import { inboxTasks, nestedTags, projectList, upcomingSections } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import type { Day, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
@@ -20,6 +20,8 @@ export class ViewState {
 	settings: PuristSettings = $state.raw() as PuristSettings;
 	today: Day = $state(localToday());
 	route: Route = $state.raw({ type: 'inbox' });
+	/** Sidebar sections the user has folded away. */
+	collapsed: string[] = $state.raw([]);
 	selection: Selection = $state.raw(EMPTY_SELECTION);
 	undoLabel: string | null = $state(null);
 	/** Narrow layout only: the content view is on top of the sidebar. */
@@ -39,6 +41,7 @@ export class ViewState {
 	rows: Row[] = $derived(this.content.sections.flatMap((s) => s.rows));
 
 	areas = $derived(projectList(this.snapshot.projects, this.snapshot.tasks, this.settings));
+	tags = $derived(nestedTags(this.snapshot.tasks, this.settings.tagsParent, this.settings));
 	inboxCount = $derived(inboxTasks(this.snapshot.tasks, this.settings).length);
 	dueCount = $derived(
 		upcomingSections(this.snapshot.tasks, this.today, this.settings, false)
@@ -80,6 +83,10 @@ export class ViewState {
 		const before = this.selection.keys.length ? this.rows : [];
 		change();
 		if (this.selection.keys.length) this.selection = reselect(this.selection, before, this.rows);
+	}
+
+	toggleSection(id: string): void {
+		this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter((s) => s !== id) : [...this.collapsed, id];
 	}
 
 	go(route: Route): void {

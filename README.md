@@ -32,7 +32,7 @@ This tests, builds, bumps the version in `package.json`, `manifest.json` and `ve
 
 ## Using it
 
-The sidebar lists **Inbox**, **Upcoming**, your perspectives, then projects by area. An orange dot marks a stalled project (active, not ongoing, no open tasks).
+The sidebar lists **Inbox**, **Upcoming**, your perspectives, then projects by area, then tags. The tags section lists the tags nested under a parent tag (`#context` by default, set in Settings → Tags), without the parent, so `#context/waiting` appears as **waiting**. Click one to see every open task with that tag. Tasks in excluded folders are left out. An orange dot marks a stalled project (active, not ongoing, no open tasks).
 
 | Key | In a list |
 |---|---|

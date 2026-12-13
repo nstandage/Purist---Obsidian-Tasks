@@ -6,6 +6,8 @@ import {
 	groupTasks,
 	inboxTasks,
 	projectView,
+	tagName,
+	tasksWithTag,
 	upcomingSections,
 	type Section,
 } from '../data/selectors';
@@ -16,6 +18,7 @@ export type Route =
 	| { type: 'inbox' }
 	| { type: 'upcoming' }
 	| { type: 'perspective'; id: string }
+	| { type: 'tag'; tag: string }
 	| { type: 'project'; path: string };
 
 export interface Row {
@@ -121,6 +124,15 @@ export function buildContent(input: ContentInput): Content {
 					groupTasks(matches, perspective.groupBy, projects, today, config.globalFilter),
 					home,
 				),
+			};
+		}
+		case 'tag': {
+			const list = tasksWithTag(tasks, route.tag, settings);
+			return {
+				...base,
+				title: tagName(route.tag, settings.tagsParent),
+				empty: 'No open tasks with this tag.',
+				sections: listed(list.length ? [{ key: 'tag', title: '', tasks: list }] : [], home),
 			};
 		}
 		case 'project': {

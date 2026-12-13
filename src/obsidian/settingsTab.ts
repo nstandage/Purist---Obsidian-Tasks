@@ -8,7 +8,7 @@ import {
 	PROCESS_ACTIONS,
 	type Action,
 } from '../data/keys';
-import { cleanPath, type PuristSettings } from '../data/settings';
+import { cleanPath, cleanTag, type PuristSettings } from '../data/settings';
 import type PuristPlugin from '../main';
 import { PerspectiveModal } from './perspectiveModal';
 
@@ -19,7 +19,8 @@ type TextKey =
 	| 'notesHeading'
 	| 'activeStatus'
 	| 'onHoldStatus'
-	| 'newProjectChoice';
+	| 'newProjectChoice'
+	| 'tagsParent';
 
 const LABELS: Record<Action, string> = { ...LIST_ACTIONS, ...PROCESS_ACTIONS };
 
@@ -46,7 +47,7 @@ export class PuristSettingTab extends PluginSettingTab {
 			.addText((t) =>
 				t.setValue(this.settings[key]).onChange((value) => {
 					const isPath = key === 'projectsFolder' || key === 'inboxFile';
-					this.settings[key] = isPath ? cleanPath(value) : value.trim();
+					this.settings[key] = isPath ? cleanPath(value) : key === 'tagsParent' ? cleanTag(value) : value.trim();
 					this.save();
 				}),
 			);
@@ -97,6 +98,13 @@ export class PuristSettingTab extends PluginSettingTab {
 			'New project choice',
 			'Name of the QuickAdd choice that creates a project. Leave blank to disable project creation.',
 			'newProjectChoice',
+		);
+
+		heading('Tags');
+		this.text(
+			'Parent tag',
+			'Tags nested under this one (such as #context/waiting) are listed in the sidebar below Projects, without the parent. Leave blank to hide the section.',
+			'tagsParent',
 		);
 
 		heading('Perspectives');

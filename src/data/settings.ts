@@ -19,6 +19,8 @@ export interface PuristSettings extends VaultLayout {
 	/** QuickAdd choice that creates a project. Blank disables creation. */
 	newProjectChoice: string;
 	showOnStartDay: boolean;
+	/** Tags nested under this one are listed in the sidebar. Blank hides the section. */
+	tagsParent: string;
 	keys: Bindings;
 	perspectives: Perspective[];
 }
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	onHoldStatus: 'on-hold',
 	newProjectChoice: 'New Project template',
 	showOnStartDay: false,
+	tagsParent: 'context',
 	keys: DEFAULT_BINDINGS,
 	perspectives: [],
 };
@@ -66,6 +69,11 @@ export function cleanPath(path: string): string {
 	return path.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '');
 }
 
+/** A tag as written in a setting: no leading `#`, no stray slashes. */
+export function cleanTag(tag: string): string {
+	return tag.trim().replace(/^#+/, '').replace(/^\/+|\/+$/g, '');
+}
+
 /** Merges saved data over the defaults. Future schema changes migrate here. */
 export function loadSettings(saved: unknown): PuristSettings {
 	const data = (saved && typeof saved === 'object' ? saved : {}) as Partial<PuristSettings>;
@@ -75,6 +83,7 @@ export function loadSettings(saved: unknown): PuristSettings {
 		schemaVersion: SCHEMA_VERSION,
 		projectsFolder: cleanPath(data.projectsFolder ?? DEFAULT_SETTINGS.projectsFolder),
 		inboxFile: cleanPath(data.inboxFile ?? DEFAULT_SETTINGS.inboxFile),
+		tagsParent: cleanTag(data.tagsParent ?? DEFAULT_SETTINGS.tagsParent),
 		excludedFolders: (data.excludedFolders ?? DEFAULT_SETTINGS.excludedFolders).map(cleanPath).filter(Boolean),
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
 		keys: { ...DEFAULT_BINDINGS, ...data.keys },
