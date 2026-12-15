@@ -1,10 +1,44 @@
 <script lang="ts">
+	import { favoriteKey } from '../data/favorites';
+	import type { Favorite } from '../data/types';
 	import type { Route } from '../state/content';
 	import type { ViewState } from '../state/viewState.svelte';
 	import type { Snippet } from 'svelte';
 	import { icon, type Host } from './dom';
 
-	let { view, host }: { view: ViewState; host: Host } = $props();
+	let { view, host, narrow }: { view: ViewState; host: Host; narrow: boolean } = $props();
+
+	const DEFAULT_WIDTH = 260;
+	const MIN_WIDTH = 180;
+
+	let frame: HTMLElement | undefined = $state();
+	let dragging = $state(false);
+
+	const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
+
+	/** Drag the right edge to resize. Double-click it to go back to the default width. */
+	function resize(event: PointerEvent) {
+		if (event.button !== 0 || !frame) return;
+		event.preventDefault();
+		const handle = event.currentTarget as HTMLElement;
+		handle.setPointerCapture(event.pointerId);
+		dragging = true;
+		const startX = event.clientX;
+		const start = frame.offsetWidth;
+		const max = (frame.parentElement?.clientWidth ?? 800) - 240;
+		const move = (e: PointerEvent) =>
+			view.setSidebar({ width: Math.round(clamp(start + e.clientX - startX, MIN_WIDTH, max)) }, false);
+		const end = () => {
+			handle.removeEventListener('pointermove', move);
+			handle.removeEventListener('pointerup', end);
+			handle.removeEventListener('pointercancel', end);
+			dragging = false;
+			view.saveLayout();
+		};
+		handle.addEventListener('pointermove', move);
+		handle.addEventListener('pointerup', end);
+		handle.addEventListener('pointercancel', end);
+	}
 
 	function active(route: Route): boolean {
 		const current = view.route;
@@ -16,8 +50,13 @@
 	}
 </script>
 
-{#snippet item(route: Route, name: string, iconName: string, count: number)}
-	<button class="purist-nav" class:is-active={active(route)} onclick={() => view.go(route)}>
+{#snippet item(route: Route, name: string, iconName: string, count: number, favorite?: Favorite)}
+	<button
+		class="purist-nav"
+		class:is-active={active(route)}
+		onclick={() => view.go(route)}
+		oncontextmenu={favorite ? (event) => host.favoriteMenu(event, favorite) : undefined}
+	>
 		<span class="purist-nav-icon" use:icon={iconName}></span>
 		<span class="purist-nav-name">{name}</span>
 		{#if count > 0}<span class="purist-count">{count}</span>{/if}
@@ -52,15 +91,32 @@
 	{/if}
 {/snippet}
 
-<nav class="purist-sidebar">
-	<div class="purist-sidebar-top">
+<div
+	class="purist-sidebar-frame"
+	class:is-dragging={dragging}
+	bind:this={frame}
+	style:--purist-sidebar-width={`${view.sidebar.width ?? DEFAULT_WIDTH}px`}
+>
+	<nav class="purist-sidebar">
 		{@render item({ type: 'inbox' }, 'Inbox', 'inbox', view.inboxCount)}
 		{@render item({ type: 'upcoming' }, 'Upcoming', 'calendar-days', view.dueCount)}
+
+		{#if view.favorites.length}
+			{@render heading('favorites', 'Favorites')}
+			{#if !view.collapsed.includes('favorites')}
+				{#each view.favorites as entry (favoriteKey(entry.favorite))}
+					{@render item(entry.favorite, entry.name, entry.icon, entry.count, entry.favorite)}
+				{/each}
+			{/if}
+		{/if}
 
 		{@render heading('perspectives', 'Perspectives', addPerspective)}
 		{#if !view.collapsed.includes('perspectives')}
 			{#each view.settings.perspectives as perspective (perspective.id)}
-				{@render item({ type: 'perspective', id: perspective.id }, perspective.name, perspective.icon, 0)}
+				{@render item({ type: 'perspective', id: perspective.id }, perspective.name, perspective.icon, 0, {
+					type: 'perspective',
+					id: perspective.id,
+				})}
 			{/each}
 		{/if}
 
@@ -68,34 +124,46 @@
 			{@render heading('tags', 'Tags')}
 			{#if !view.collapsed.includes('tags')}
 				{#each view.tags as entry (entry.tag.toLowerCase())}
-					{@render item({ type: 'tag', tag: entry.tag }, entry.name, 'tag', entry.count)}
+					{@render item({ type: 'tag', tag: entry.tag }, entry.name, 'tag', entry.count, {
+						type: 'tag',
+						tag: entry.tag,
+					})}
 				{/each}
 			{/if}
 		{/if}
-	</div>
 
-	<div class="purist-sidebar-projects">
 		{@render heading('projects', 'Projects', addProject)}
-		<div class="purist-sidebar-list">
-			{#if !view.collapsed.includes('projects')}
-				{#each view.areas as group (group.area)}
-					<div class="purist-area">{group.area ?? 'No area'}</div>
-					{#each group.rows as row (row.project.path)}
-						<button
-							class="purist-nav purist-project"
-							class:is-active={active({ type: 'project', path: row.project.path })}
-							class:is-on-hold={row.onHold}
-							style:--purist-depth={row.depth}
-							onclick={() => view.go({ type: 'project', path: row.project.path })}
-						>
-							<span class="purist-nav-name">{row.project.name}</span>
-							{#if row.stalled}
-								<span class="purist-stalled" aria-label="Stalled: no next action"></span>
-							{/if}
-						</button>
-					{/each}
+		{#if !view.collapsed.includes('projects')}
+			{#each view.areas as group (group.area)}
+				<div class="purist-area">{group.area ?? 'No area'}</div>
+				{#each group.rows as row (row.project.path)}
+					<button
+						class="purist-nav purist-project"
+						class:is-active={active({ type: 'project', path: row.project.path })}
+						class:is-on-hold={row.onHold}
+						style:--purist-depth={row.depth}
+						onclick={() => view.go({ type: 'project', path: row.project.path })}
+						oncontextmenu={(event) => host.favoriteMenu(event, { type: 'project', path: row.project.path })}
+					>
+						<span class="purist-nav-name">{row.project.name}</span>
+						{#if row.stalled}
+							<span class="purist-stalled" aria-label="Stalled: no next action"></span>
+						{/if}
+					</button>
 				{/each}
-			{/if}
-		</div>
-	</div>
-</nav>
+			{/each}
+		{/if}
+	</nav>
+
+	{#if !narrow}
+		<div
+			class="purist-resize"
+			class:is-dragging={dragging}
+			role="separator"
+			aria-orientation="vertical"
+			aria-label="Resize sidebar"
+			onpointerdown={resize}
+			ondblclick={() => view.setSidebar({ width: null })}
+		></div>
+	{/if}
+</div>

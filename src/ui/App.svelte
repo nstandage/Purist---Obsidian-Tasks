@@ -15,8 +15,9 @@
 	{#if view.snapshot.problem}
 		<p class="purist-problem">{view.snapshot.problem}</p>
 	{:else}
-		{#if !narrow || !view.showingContent}
-			<Sidebar {view} {host} />
+		<!-- Hiding the sidebar only applies beside the content: on a phone it is the way in. -->
+		{#if narrow ? !view.showingContent : !view.sidebar.hidden}
+			<Sidebar {view} {host} {narrow} />
 		{/if}
 		{#if !narrow || view.showingContent}
 			<Content {view} {host} {narrow} />

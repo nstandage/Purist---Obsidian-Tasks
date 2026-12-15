@@ -34,6 +34,8 @@ This tests, builds, bumps the version in `package.json`, `manifest.json` and `ve
 
 The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then projects by area. The tags section lists the tags nested under a parent tag (`#context` by default, set in Settings → Tags), without the parent, so `#context/waiting` appears as **waiting**. Click one to see every open task with that tag. Tasks in excluded folders are left out. An orange dot marks a stalled project (active, not ongoing, no open tasks).
 
+Project status decides where a project shows up: `active`, `on-hold` (dimmed) and `ongoing` are listed in the sidebar and offered when you move a task; anything else (`completed`, `dropped`, `someday`…) is not. **`ongoing`** is for a project with no end, such as a channel or a business. It is listed like an active project and counts as active for "Only available", but is never flagged as stalled. Each status value is a setting, and the ongoing one can be left blank to turn it off. The older `ongoing: true` property still works the same way.
+
 | Key | In a list |
 |---|---|
 | ↑ ↓ | Move selection |
@@ -66,7 +68,7 @@ Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has 
 - **Undo is one level.** It refuses if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
 - **A cancelled project template** (a `status` or `area` of `null`) leaves your task untouched. The half-made note stays so you can finish or delete it.
 - **Excluded folders** are left out of Inbox, Upcoming and project views. A perspective shows whatever its query matches.
-- A project note with no `status` is not listed, but counts as active for "Only available".
+- A project note with no `status` is not listed, but counts as active for "Only available". So does an `ongoing` one.
 
 ## Perspectives
 

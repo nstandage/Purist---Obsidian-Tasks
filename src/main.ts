@@ -1,4 +1,5 @@
 import { MarkdownView, Notice, Plugin, type Editor, type TFile } from 'obsidian';
+import { renameFavoriteProject } from './data/favorites';
 import { loadSettings, type PuristSettings } from './data/settings';
 import { isTaskLine, removeGlobalFilter } from './data/taskLine';
 import { parseCheckbox } from './data/lines';
@@ -40,6 +41,16 @@ export default class PuristPlugin extends Plugin {
 				return true;
 			},
 		});
+
+		// A favorite project follows its note when the note (or its folder) is renamed or moved.
+		this.registerEvent(
+			this.app.vault.on('rename', (file, oldPath) => {
+				const favorites = renameFavoriteProject(this.settings.favorites, oldPath, file.path);
+				if (favorites.every((f, i) => f === this.settings.favorites[i])) return;
+				this.settings.favorites = favorites;
+				void this.saveSettings();
+			}),
+		);
 
 		// Tasks may load after Purist.
 		this.app.workspace.onLayoutReady(() => this.store.start(this));

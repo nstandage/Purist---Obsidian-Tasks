@@ -64,6 +64,12 @@ export interface Perspective {
 	onlyAvailable: boolean;
 }
 
+/** Something the sidebar can pin under Favorites. */
+export type Favorite =
+	| { type: 'project'; path: string }
+	| { type: 'tag'; tag: string }
+	| { type: 'perspective'; id: string };
+
 /** The settings that selection and writes depend on. */
 export interface VaultLayout {
 	projectsFolder: string;
@@ -73,6 +79,8 @@ export interface VaultLayout {
 	notesHeading: string;
 	activeStatus: string;
 	onHoldStatus: string;
+	/** Status of a project with no end: listed, available, and never stalled. Blank turns it off. */
+	ongoingStatus: string;
 }
 
 /** What Purist reads from the Tasks plugin's own settings. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isFavorite } from '../data/favorites';
 	import type { ViewState } from '../state/viewState.svelte';
 	import { icon, type Host } from './dom';
 	import TaskRow from './TaskRow.svelte';
@@ -6,12 +7,23 @@
 	let { view, host, narrow }: { view: ViewState; host: Host; narrow: boolean } = $props();
 
 	let content = $derived(view.content);
+	let favorite = $derived(view.currentFavorite);
+	let pinned = $derived(favorite ? isFavorite(view.settings.favorites, favorite) : false);
 </script>
 
 <main class="purist-content">
 	<header class="purist-header">
 		{#if narrow}
 			<button class="clickable-icon" aria-label="Back" use:icon={'chevron-left'} onclick={() => view.back()}
+			></button>
+		{:else}
+			<button
+				class="clickable-icon"
+				class:is-active={!view.sidebar.hidden}
+				aria-label={view.sidebar.hidden ? 'Show sidebar' : 'Hide sidebar'}
+				aria-pressed={!view.sidebar.hidden}
+				use:icon={'panel-left'}
+				onclick={() => view.setSidebar({ hidden: !view.sidebar.hidden })}
 			></button>
 		{/if}
 		<h2>{content.title}</h2>
@@ -35,6 +47,17 @@
 					aria-pressed={view.settings.showOnStartDay}
 					use:icon={'plane-takeoff'}
 					onclick={() => host.toggleShowOnStartDay()}
+				></button>
+			{/if}
+			{#if favorite}
+				{@const target = favorite}
+				<button
+					class="clickable-icon purist-favorite"
+					class:is-active={pinned}
+					aria-label={pinned ? 'Remove from favorites' : 'Add to favorites'}
+					aria-pressed={pinned}
+					use:icon={'star'}
+					onclick={() => host.toggleFavorite(target)}
 				></button>
 			{/if}
 			{#if content.project}

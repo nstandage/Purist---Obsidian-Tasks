@@ -12,6 +12,7 @@ import {
 	readBlocks,
 	replaceTask,
 } from '../data/operations';
+import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { projectNameFrom } from '../data/taskLine';
 import { revert, type FileChange } from '../data/transaction';
@@ -143,10 +144,8 @@ export class Actions {
 	}
 
 	pickableProjects(): Project[] {
-		const { activeStatus, onHoldStatus } = this.settings();
-		return [...this.store.snapshot.projects.values()].filter(
-			(p) => p.status === activeStatus || p.status === onHoldStatus,
-		);
+		const settings = this.settings();
+		return [...this.store.snapshot.projects.values()].filter((p) => isLive(p, settings));
 	}
 
 	/** Opens the project picker and moves the tasks to the choice. */

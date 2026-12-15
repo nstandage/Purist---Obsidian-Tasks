@@ -5,6 +5,7 @@ import {
 	availableTasks,
 	groupTasks,
 	inboxTasks,
+	isLive,
 	nestedTags,
 	projectList,
 	projectView,
@@ -105,6 +106,46 @@ describe('only available', () => {
 	});
 });
 
+describe('ongoing status', () => {
+	const walk = project('Walk', { status: 'ongoing' });
+	const held = project('Held', { status: 'on-hold' });
+	const done = project('Done', { status: 'completed' });
+	const open = [task({ path: held.path, line: 1 })];
+
+	it('lists ongoing projects, never flags them as stalled, and offers them as a destination', () => {
+		const rows = projectList(projects(walk, held, done), open, layout).flatMap((g) => g.rows);
+		expect(rows.map((r) => [r.project.name, r.stalled])).toEqual([
+			['Held', false],
+			['Walk', false],
+		]);
+		expect(isLive(walk, layout)).toBe(true);
+		expect(isLive(done, layout)).toBe(false);
+	});
+
+	it('still flags an active project with no tasks, and honours the ongoing property', () => {
+		const idle = project('Idle');
+		const flagged = project('Flagged', { ongoing: true });
+		const rows = projectList(projects(idle, flagged), [], layout).flatMap((g) => g.rows);
+		expect(rows.map((r) => [r.project.name, r.stalled])).toEqual([
+			['Flagged', false],
+			['Idle', true],
+		]);
+	});
+
+	it('counts as active for "Only available"', () => {
+		const mine = [task({ path: walk.path, line: 1 }), task({ path: held.path, line: 1 })];
+		const out = availableTasks(mine, mine, projects(walk, held), TODAY, layout);
+		expect(out.map((t) => t.path)).toEqual([walk.path]);
+	});
+
+	it('is off when the setting is blank, so a note with no status is not mistaken for ongoing', () => {
+		const blank = { ...layout, ongoingStatus: '' };
+		const bare = project('Bare', { status: '' });
+		expect(isLive(bare, blank)).toBe(false);
+		expect(isLive(walk, blank)).toBe(false);
+	});
+});
+
 describe('grouping', () => {
 	const car = project('Car');
 	const list = [
@@ -154,14 +195,40 @@ describe('project list and view', () => {
 			task({ path: '1. Journals/j.md', linkedProjects: [p.path] }),
 			task({ path: 'Templates/t.md', linkedProjects: [p.path] }),
 		];
-		const view = projectView(open, p, layout);
+		const view = projectView(open, p, layout, '2026-12-15');
 		expect(view.own.map((r) => [r.task.line, r.depth, r.dimmed])).toEqual([
 			[3, 0, false],
 			[4, 1, true],
 			[5, 2, true],
 			[6, 0, true],
 		]);
-		expect(view.linked.map((t) => t.path)).toEqual(['1. Journals/j.md']);
+		expect(view.linked.map((r) => r.task.path)).toEqual(['1. Journals/j.md']);
+	});
+
+	it('dims tasks that start in the future, in sequential and parallel projects', () => {
+		const today = '2026-12-15';
+		const parallel = project('Parallel');
+		const open = [
+			task({ path: parallel.path, line: 1, raw: '- [ ] later', start: '2026-12-16' }),
+			task({ path: parallel.path, line: 2, raw: '- [ ] today', start: today }),
+			task({ path: parallel.path, line: 3, raw: '- [ ] past', start: '2026-12-01' }),
+			task({ path: parallel.path, line: 4, raw: '- [ ] none' }),
+			task({ path: '1. Journals/j.md', linkedProjects: [parallel.path], start: '2027-01-01' }),
+			task({ path: '1. Journals/k.md', linkedProjects: [parallel.path] }),
+		];
+		const view = projectView(open, parallel, layout, today);
+		expect(view.own.map((r) => r.dimmed)).toEqual([true, false, false, false]);
+		expect(view.linked.map((r) => r.dimmed)).toEqual([true, false]);
+
+		// The first task of a sequential project is dimmed too if it starts later.
+		const sequential = project('Sequential', { sequential: true });
+		const first = projectView(
+			[task({ path: sequential.path, line: 1, raw: '- [ ] a', start: '2026-12-20' })],
+			sequential,
+			layout,
+			today,
+		);
+		expect(first.own[0]!.dimmed).toBe(true);
 	});
 });
 

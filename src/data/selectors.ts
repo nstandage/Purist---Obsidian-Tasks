@@ -91,6 +91,24 @@ export function upcomingSections(
 	return sections;
 }
 
+function hasStatus(project: Project, status: string): boolean {
+	return status !== '' && project.status === status;
+}
+
+/** Whether a project is ongoing: it has the ongoing status, or its `ongoing` property is true. */
+export function isOngoing(project: Project, layout: VaultLayout): boolean {
+	return project.ongoing || hasStatus(project, layout.ongoingStatus);
+}
+
+/** Projects that are listed in the sidebar and offered as a place to move tasks. */
+export function isLive(project: Project, layout: VaultLayout): boolean {
+	return (
+		project.status === layout.activeStatus ||
+		project.status === layout.onHoldStatus ||
+		hasStatus(project, layout.ongoingStatus)
+	);
+}
+
 /** Path -> line of the first open task in that note. */
 function firstOpenLines(open: TaskItem[]): Map<string, number> {
 	const first = new Map<string, number>();
@@ -119,8 +137,10 @@ export function availableTasks(
 		if (task.blocked) return false;
 		const project = projects.get(task.path);
 		if (!project) return true;
-		// A note without a status counts as active.
-		if (project.status !== '' && project.status !== layout.activeStatus) return false;
+		// A note without a status counts as active, and an ongoing project is active too.
+		if (project.status !== '' && project.status !== layout.activeStatus && !hasStatus(project, layout.ongoingStatus)) {
+			return false;
+		}
 		return !project.sequential || first.get(task.path) === task.line;
 	});
 }
@@ -197,7 +217,7 @@ export interface ProjectRow {
 	project: Project;
 	depth: number;
 	onHold: boolean;
-	/** Active, not ongoing, and without a next action. */
+	/** Active, not ongoing (by status or property), and without a next action. */
 	stalled: boolean;
 }
 
@@ -212,9 +232,7 @@ export function projectList(
 	open: TaskItem[],
 	layout: VaultLayout,
 ): AreaGroup[] {
-	const shown = [...projects.values()].filter(
-		(p) => p.status === layout.activeStatus || p.status === layout.onHoldStatus,
-	);
+	const shown = [...projects.values()].filter((p) => isLive(p, layout));
 	const withTasks = new Set(open.map((t) => t.path));
 	const areas = new Map<string, Project[]>();
 	for (const p of shown) areas.set(p.area ?? '', [...(areas.get(p.area ?? '') ?? []), p]);
@@ -231,7 +249,7 @@ export function projectList(
 			if (seen.has(p.path)) return;
 			seen.add(p.path);
 			const onHold = p.status === layout.onHoldStatus;
-			rows.push({ project: p, depth, onHold, stalled: !onHold && !p.ongoing && !withTasks.has(p.path) });
+			rows.push({ project: p, depth, onHold, stalled: !onHold && !isOngoing(p, layout) && !withTasks.has(p.path) });
 			for (const child of members.filter((c) => c.parentPath === p.path)) visit(child, depth + 1);
 		};
 		for (const p of members) if (!p.parentPath || !paths.has(p.parentPath)) visit(p, 0);
@@ -244,8 +262,13 @@ export function projectList(
 export interface ProjectTaskRow {
 	task: TaskItem;
 	depth: number;
-	/** Waiting its turn in a sequential project. */
+	/** Not available yet: waiting its turn in a sequential project, or its start date is ahead. */
 	dimmed: boolean;
+}
+
+/** Whether the task cannot be started yet. */
+export function startsLater(task: TaskItem, today: Day): boolean {
+	return task.start !== null && task.start > today;
 }
 
 /** Open tasks in the note in order, then open tasks elsewhere that link to it. */
@@ -253,7 +276,8 @@ export function projectView(
 	open: TaskItem[],
 	project: Project,
 	layout: VaultLayout,
-): { own: ProjectTaskRow[]; linked: TaskItem[] } {
+	today: Day,
+): { own: ProjectTaskRow[]; linked: ProjectTaskRow[] } {
 	const stack: number[] = [];
 	const own = open
 		.filter((t) => t.path === project.path)
@@ -263,13 +287,14 @@ export function projectView(
 			while (stack.length && (stack[stack.length - 1] as number) >= width) stack.pop();
 			const depth = stack.length;
 			stack.push(width);
-			return { task, depth, dimmed: project.sequential && index > 0 };
+			return { task, depth, dimmed: (project.sequential && index > 0) || startsLater(task, today) };
 		});
 	const linked = open
 		.filter(
 			(t) => t.path !== project.path && t.linkedProjects.includes(project.path) && !isExcluded(t.path, layout),
 		)
-		.sort(byFileOrder);
+		.sort(byFileOrder)
+		.map((task) => ({ task, depth: 0, dimmed: startsLater(task, today) }));
 	return { own, linked };
 }
 

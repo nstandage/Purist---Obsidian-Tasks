@@ -1,7 +1,8 @@
 // Stored settings. Everything vault-specific lives here, never in code.
 
 import { DEFAULT_BINDINGS, type Bindings } from './keys';
-import type { GroupBy, Perspective, VaultLayout } from './types';
+import { cleanFavorites } from './favorites';
+import type { Favorite, GroupBy, Perspective, VaultLayout } from './types';
 
 export const SCHEMA_VERSION = 1;
 
@@ -23,6 +24,8 @@ export interface PuristSettings extends VaultLayout {
 	tagsParent: string;
 	keys: Bindings;
 	perspectives: Perspective[];
+	/** Pinned to the sidebar's Favorites section, in the order they were added. */
+	favorites: Favorite[];
 }
 
 export const DEFAULT_SETTINGS: PuristSettings = {
@@ -35,11 +38,13 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	properties: { status: 'status', area: 'area', parent: 'parent', sequential: 'sequential', ongoing: 'ongoing' },
 	activeStatus: 'active',
 	onHoldStatus: 'on-hold',
+	ongoingStatus: 'ongoing',
 	newProjectChoice: 'New Project template',
 	showOnStartDay: false,
 	tagsParent: 'context',
 	keys: DEFAULT_BINDINGS,
 	perspectives: [],
+	favorites: [],
 };
 
 export const GROUP_BY_OPTIONS: Record<GroupBy, string> = {
@@ -88,5 +93,6 @@ export function loadSettings(saved: unknown): PuristSettings {
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
 		keys: { ...DEFAULT_BINDINGS, ...data.keys },
 		perspectives: (data.perspectives ?? []).map(toPerspective),
+		favorites: cleanFavorites(data.favorites),
 	};
 }

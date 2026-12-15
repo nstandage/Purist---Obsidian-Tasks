@@ -1,4 +1,5 @@
 import { setIcon } from 'obsidian';
+import type { Favorite } from '../data/types';
 
 /** Svelte action: draws an Obsidian (Lucide) icon inside the element. */
 export function icon(node: HTMLElement, name: string) {
@@ -19,4 +20,7 @@ export interface Host {
 	editPerspective(id: string | null): void;
 	taskMenu(event: MouseEvent): void;
 	toggleShowOnStartDay(): void;
+	toggleFavorite(favorite: Favorite): void;
+	/** Right-click menu on a sidebar item. */
+	favoriteMenu(event: MouseEvent, favorite: Favorite): void;
 }

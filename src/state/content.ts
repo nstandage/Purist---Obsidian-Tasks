@@ -6,6 +6,7 @@ import {
 	groupTasks,
 	inboxTasks,
 	projectView,
+	startsLater,
 	tagName,
 	tasksWithTag,
 	upcomingSections,
@@ -52,7 +53,7 @@ export interface ContentInput {
 	runQuery: (query: string) => { tasks: TaskItem[]; error: string | null };
 }
 
-function row(task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}): Row {
+function makeRow(task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}): Row {
 	return {
 		key: `${section}|${task.key}`,
 		path: task.path,
@@ -68,6 +69,9 @@ function row(task: TaskItem, section: string, source: string | null, extra: Part
 
 export function buildContent(input: ContentInput): Content {
 	const { route, tasks, projects, config, settings, today } = input;
+	/** Every list greys out tasks that cannot be started yet; a view may dim more. */
+	const row = (task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}) =>
+		makeRow(task, section, source, { dimmed: startsLater(task, today), ...extra });
 	const base: Content = {
 		title: '',
 		sections: [],
@@ -138,7 +142,7 @@ export function buildContent(input: ContentInput): Content {
 		case 'project': {
 			const project = projects.get(route.path) ?? null;
 			if (!project) return { ...base, title: noteName(route.path), empty: 'This project note no longer exists.' };
-			const view = projectView(tasks, project, settings);
+			const view = projectView(tasks, project, settings, today);
 			const sections: Content['sections'] = [];
 			if (view.own.length) {
 				sections.push({
@@ -151,7 +155,9 @@ export function buildContent(input: ContentInput): Content {
 				sections.push({
 					key: 'linked',
 					title: 'Linked from elsewhere',
-					rows: view.linked.map((t) => row(t, 'linked', noteName(t.path))),
+					rows: view.linked.map((r) =>
+						row(r.task, 'linked', noteName(r.task.path), { dimmed: r.dimmed }),
+					),
 				});
 			}
 			return { ...base, title: project.name, project, sections };

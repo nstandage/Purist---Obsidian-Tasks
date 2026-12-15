@@ -1,10 +1,11 @@
 // What one Purist tab is looking at and what is selected in it.
 
 import type { ListAction } from '../data/keys';
+import { resolveFavorites } from '../data/favorites';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
 import { inboxTasks, nestedTags, projectList, upcomingSections } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
-import type { Day, TaskItem } from '../data/types';
+import type { Day, Favorite, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
 import type { Snapshot, TaskStore } from '../obsidian/store';
 import { buildContent, type Content, type Route, type Row } from './content';
@@ -15,6 +16,15 @@ function localToday(): Day {
 	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** How this tab's sidebar is laid out. Saved with the tab, since it depends on the window. */
+export interface SidebarLayout {
+	/** Pixels, or null for the default. */
+	width: number | null;
+	hidden: boolean;
+}
+
+export const DEFAULT_SIDEBAR: SidebarLayout = { width: null, hidden: false };
+
 export class ViewState {
 	snapshot: Snapshot = $state.raw() as Snapshot;
 	settings: PuristSettings = $state.raw() as PuristSettings;
@@ -22,6 +32,9 @@ export class ViewState {
 	route: Route = $state.raw({ type: 'inbox' });
 	/** Sidebar sections the user has folded away. */
 	collapsed: string[] = $state.raw([]);
+	sidebar: SidebarLayout = $state.raw(DEFAULT_SIDEBAR);
+	/** Called when something saved with the tab changed. */
+	onLayoutChange: () => void = () => {};
 	selection: Selection = $state.raw(EMPTY_SELECTION);
 	undoLabel: string | null = $state(null);
 	/** Narrow layout only: the content view is on top of the sidebar. */
@@ -42,6 +55,23 @@ export class ViewState {
 
 	areas = $derived(projectList(this.snapshot.projects, this.snapshot.tasks, this.settings));
 	tags = $derived(nestedTags(this.snapshot.tasks, this.settings.tagsParent, this.settings));
+	favorites = $derived(
+		resolveFavorites(this.settings.favorites, {
+			projects: this.snapshot.projects,
+			perspectives: this.settings.perspectives,
+			tasks: this.snapshot.tasks,
+			tagsParent: this.settings.tagsParent,
+			layout: this.settings,
+		}),
+	);
+	/** What the current view could be pinned as, if it can be. */
+	currentFavorite: Favorite | null = $derived.by(() => {
+		const route = this.route;
+		if (route.type === 'tag') return route;
+		if (route.type === 'project') return this.content.project ? route : null;
+		if (route.type === 'perspective') return this.content.perspective ? route : null;
+		return null;
+	});
 	inboxCount = $derived(inboxTasks(this.snapshot.tasks, this.settings).length);
 	dueCount = $derived(
 		upcomingSections(this.snapshot.tasks, this.today, this.settings, false)
@@ -87,6 +117,17 @@ export class ViewState {
 
 	toggleSection(id: string): void {
 		this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter((s) => s !== id) : [...this.collapsed, id];
+		this.onLayoutChange();
+	}
+
+	/** Pass `save: false` while dragging and call `saveLayout` when the drag ends. */
+	setSidebar(change: Partial<SidebarLayout>, save = true): void {
+		this.sidebar = { ...this.sidebar, ...change };
+		if (save) this.onLayoutChange();
+	}
+
+	saveLayout(): void {
+		this.onLayoutChange();
 	}
 
 	go(route: Route): void {

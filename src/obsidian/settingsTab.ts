@@ -19,6 +19,7 @@ type TextKey =
 	| 'notesHeading'
 	| 'activeStatus'
 	| 'onHoldStatus'
+	| 'ongoingStatus'
 	| 'newProjectChoice'
 	| 'tagsParent';
 
@@ -94,6 +95,11 @@ export class PuristSettingTab extends PluginSettingTab {
 		}
 		this.text('Active status', 'Status value of an active project.', 'activeStatus');
 		this.text('On-hold status', 'Status value of a paused project (shown dimmed).', 'onHoldStatus');
+		this.text(
+			'Ongoing status',
+			'Status value of a project with no end, such as a channel or a business. It is listed like an active project but is never flagged as stalled. Leave blank to turn it off.',
+			'ongoingStatus',
+		);
 		this.text(
 			'New project choice',
 			'Name of the QuickAdd choice that creates a project. Leave blank to disable project creation.',

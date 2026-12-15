@@ -4,7 +4,9 @@ import { ItemView, Menu, Platform, Scope, type ViewStateResult, type WorkspaceLe
 import { mount, unmount } from 'svelte';
 import { displayBinding, LIST_ACTIONS, matchAction, type ListAction } from '../data/keys';
 import type { Route } from '../state/content';
-import { ViewState } from '../state/viewState.svelte';
+import { toggleFavorite, isFavorite } from '../data/favorites';
+import type { Favorite } from '../data/types';
+import { DEFAULT_SIDEBAR, ViewState, type SidebarLayout } from '../state/viewState.svelte';
 import App from '../ui/App.svelte';
 import type { Host } from '../ui/dom';
 import type PuristPlugin from '../main';
@@ -14,11 +16,20 @@ export const VIEW_TYPE = 'purist-view';
 
 const isApple = () => Platform.isMacOS || Platform.isIosApp;
 
+function finite(value: unknown, min: number): number | null {
+	return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.round(value)) : null;
+}
+
+function readSidebar(saved: Record<string, unknown>): SidebarLayout {
+	return { width: finite(saved.width, 0), hidden: saved.hidden === true };
+}
+
 export class PuristView extends ItemView {
 	private component: Record<string, unknown> | null = null;
 	private state: ViewState | null = null;
 	private route: Route = { type: 'inbox' };
 	private collapsed: string[] = [];
+	private sidebar: SidebarLayout = DEFAULT_SIDEBAR;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -44,11 +55,15 @@ export class PuristView extends ItemView {
 	}
 
 	override getState(): Record<string, unknown> {
-		return { route: this.state?.route ?? this.route, collapsed: this.state?.collapsed ?? this.collapsed };
+		return {
+			route: this.state?.route ?? this.route,
+			collapsed: this.state?.collapsed ?? this.collapsed,
+			sidebar: this.state?.sidebar ?? this.sidebar,
+		};
 	}
 
 	override async setState(state: unknown, result: ViewStateResult): Promise<void> {
-		const saved = state as { route?: Route; collapsed?: unknown } | null;
+		const saved = state as { route?: Route; collapsed?: unknown; sidebar?: unknown } | null;
 		if (saved?.route?.type) {
 			this.route = saved.route;
 			if (this.state) this.state.route = saved.route;
@@ -56,6 +71,10 @@ export class PuristView extends ItemView {
 		if (Array.isArray(saved?.collapsed)) {
 			this.collapsed = saved.collapsed.filter((s): s is string => typeof s === 'string');
 			if (this.state) this.state.collapsed = this.collapsed;
+		}
+		if (saved?.sidebar && typeof saved.sidebar === 'object') {
+			this.sidebar = readSidebar(saved.sidebar as Record<string, unknown>);
+			if (this.state) this.state.sidebar = this.sidebar;
 		}
 		await super.setState(state, result);
 	}
@@ -65,6 +84,8 @@ export class PuristView extends ItemView {
 		const state = new ViewState(plugin.store, plugin.actions, () => plugin.settings);
 		state.route = this.route;
 		state.collapsed = this.collapsed;
+		state.sidebar = this.sidebar;
+		state.onLayoutChange = () => this.app.workspace.requestSaveLayout();
 		this.state = state;
 
 		const host: Host = {
@@ -83,6 +104,19 @@ export class PuristView extends ItemView {
 				}).open();
 			},
 			taskMenu: (event) => this.taskMenu(event),
+			toggleFavorite: (favorite) => this.toggleFavorite(favorite),
+			favoriteMenu: (event, favorite) => {
+				event.preventDefault();
+				const pinned = isFavorite(plugin.settings.favorites, favorite);
+				const menu = new Menu();
+				menu.addItem((item) =>
+					item
+						.setTitle(pinned ? 'Remove from favorites' : 'Add to favorites')
+						.setIcon(pinned ? 'star-off' : 'star')
+						.onClick(() => this.toggleFavorite(favorite)),
+				);
+				menu.showAtMouseEvent(event);
+			},
 			toggleShowOnStartDay: () => {
 				plugin.settings.showOnStartDay = !plugin.settings.showOnStartDay;
 				void plugin.saveSettings();
@@ -120,8 +154,14 @@ export class PuristView extends ItemView {
 		this.component = null;
 		this.route = this.state?.route ?? this.route;
 		this.collapsed = this.state?.collapsed ?? this.collapsed;
+		this.sidebar = this.state?.sidebar ?? this.sidebar;
 		this.state?.dispose();
 		this.state = null;
+	}
+
+	private toggleFavorite(favorite: Favorite): void {
+		this.plugin.settings.favorites = toggleFavorite(this.plugin.settings.favorites, favorite);
+		void this.plugin.saveSettings();
 	}
 
 	private focus(): void {

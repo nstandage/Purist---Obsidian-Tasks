@@ -18,37 +18,49 @@
 	color: var(--text-muted);
 }
 
-/* Sidebar */
-.purist-sidebar {
+/* Sidebar: one scroll for the whole list. The frame holds the width and the drag handle,
+   which must not scroll with the list. */
+.purist-sidebar-frame {
 	display: flex;
-	flex-direction: column;
-	width: 260px;
+	position: relative;
+	width: var(--purist-sidebar-width, 260px);
+	max-width: 60%;
 	flex-shrink: 0;
-	overflow: hidden;
 	background: var(--background-secondary);
 	border-right: 1px solid var(--background-modifier-border);
 }
-.purist /* Inbox through Tags stay put; Projects scrolls underneath. The top part only
-   scrolls when the window is too short to show it. */
-.purist-sidebar-top {
-	flex: 0 1 auto;
-	min-height: 0;
-	max-height: 60%;
-	overflow-y: auto;
-	padding: var(--size-4-3) var(--size-4-2) 0;
-}
-.purist-sidebar-projects {
-	display: flex;
-	flex: 1 1 0;
-	flex-direction: column;
-	min-height: 0;
-	padding: 0 var(--size-4-2);
-}
-.purist-sidebar-list {
+.purist-sidebar {
 	flex: 1;
-	min-height: 0;
+	min-width: 0;
 	overflow-y: auto;
-	padding-bottom: var(--size-4-3);
+	padding: var(--size-4-3) var(--size-4-2);
+}
+.purist-resize {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 2;
+	width: 7px;
+	cursor: col-resize;
+	touch-action: none;
+}
+.purist-resize::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 2px;
+	transition: background-color 0.1s;
+}
+.purist-resize:hover::after,
+.purist-resize.is-dragging::after {
+	background: var(--interactive-accent);
+}
+.purist-sidebar-frame.is-dragging {
+	user-select: none;
+	-webkit-user-select: none;
 }
 .purist button.purist-nav,
 .purist-process button.purist-nav {
@@ -170,9 +182,13 @@
 	align-items: center;
 	gap: var(--size-2-2);
 }
-.purist-buttons .clickable-icon.is-active {
+.purist-buttons .clickable-icon.is-active,
+.purist-header > .clickable-icon.is-active {
 	color: var(--text-accent);
 	background: var(--background-modifier-hover);
+}
+.purist-favorite.is-active svg {
+	fill: currentColor;
 }
 .purist-list {
 	flex: 1;
@@ -290,20 +306,10 @@
 }
 
 /* Narrow (phone) layout: one full-width column at a time. */
-.purist.is-narrow .purist-sidebar {
-	display: block;
+.purist.is-narrow .purist-sidebar-frame {
 	width: 100%;
-	overflow-y: auto;
+	max-width: none;
 	border-right: none;
-}
-/* One scroll for the whole sidebar on a phone. */
-.purist.is-narrow .purist-sidebar-top,
-.purist.is-narrow .purist-sidebar-list {
-	max-height: none;
-	overflow: visible;
-}
-.purist.is-narrow .purist-sidebar-projects {
-	display: block;
 }
 .purist.is-narrow .purist-header {
 	padding-left: var(--size-4-2);
@@ -337,7 +343,7 @@
 }
 /* Clear Obsidian's floating mobile navigation bar. */
 .is-mobile .purist-list,
-.is-mobile .purist-sidebar-list {
+.is-mobile .purist-sidebar {
 	padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 }
 
