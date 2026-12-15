@@ -43,7 +43,7 @@ describe('favorites', () => {
 describe('resolving favorites', () => {
 	it('names them, counts tags, and skips missing projects and perspectives', () => {
 		const projects = new Map([
-			['4. Projects/Car.md', { path: '4. Projects/Car.md', name: 'Car', status: 'active', area: null, parentPath: null, sequential: false, ongoing: false }],
+			['4. Projects/Car.md', { path: '4. Projects/Car.md', name: 'Car', status: 'active', area: null, parentPath: null, sequential: false, ongoing: false, start: null, due: null }],
 		]);
 		const perspectives = [{ id: 'now', name: 'Now', icon: 'zap', query: '', groupBy: 'none' as const, onlyAvailable: false }];
 		const entries = resolveFavorites(

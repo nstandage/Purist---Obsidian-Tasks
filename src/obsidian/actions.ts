@@ -11,9 +11,11 @@ import {
 	moveTasks,
 	readBlocks,
 	replaceTask,
+	setProjectProperty,
 } from '../data/operations';
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
+import { yamlText } from '../data/lines';
 import { projectNameFrom } from '../data/taskLine';
 import { revert, type FileChange } from '../data/transaction';
 import type { Project, TaskItem, TaskRef } from '../data/types';
@@ -22,6 +24,9 @@ import { createProject } from './projectCreator';
 import type { TaskStore } from './store';
 import { tasksStatus, type TasksApiV1 } from './tasksPlugin';
 import { ObsidianVault } from './vaultPort';
+
+/** The project properties Purist can change. */
+export type ProjectField = 'status' | 'sequential' | 'start' | 'due';
 
 export class Actions {
 	private readonly vault: ObsidianVault;
@@ -130,6 +135,17 @@ export class Actions {
 		const text = await api.createTaskLineModal();
 		if (!text) return false;
 		return this.write('Add task', () => addTask(this.vault, text, project?.path ?? null, this.settings()));
+	}
+
+	/** Changes one of a project's properties in its frontmatter. Null or blank clears it. */
+	setProjectField(project: Project, field: ProjectField, value: string | boolean | null): Promise<boolean> {
+		const key = this.settings().properties[field].trim();
+		if (!key) {
+			new Notice(`Purist: set the ${field} property name in settings first.`);
+			return Promise.resolve(false);
+		}
+		const yaml = typeof value === 'boolean' ? String(value) : field === 'status' ? yamlText(value ?? '') : value;
+		return this.write(`Change ${field}`, () => setProjectProperty(this.vault, project.path, key, yaml));
 	}
 
 	moveTo(tasks: TaskRef[], destination: string): Promise<boolean> {

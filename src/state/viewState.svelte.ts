@@ -2,10 +2,11 @@
 
 import type { ListAction } from '../data/keys';
 import { resolveFavorites } from '../data/favorites';
+import { notesOnly } from '../data/children';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
 import { inboxTasks, nestedTags, projectList, upcomingSections } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
-import type { Day, Favorite, TaskItem } from '../data/types';
+import type { ChildItem, Day, Favorite, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
 import type { Snapshot, TaskStore } from '../obsidian/store';
 import { buildContent, type Content, type Route, type Row } from './content';
@@ -23,6 +24,16 @@ export interface SidebarLayout {
 	hidden: boolean;
 }
 
+/** Tasks whose nested items the person opened or closed, against what the view would do by default. */
+export interface ChildToggles {
+	open: string[];
+	closed: string[];
+}
+
+export const NO_TOGGLES: ChildToggles = { open: [], closed: [] };
+/** Enough to remember what a person has touched without growing the saved layout forever. */
+const MAX_TOGGLES = 300;
+
 export const DEFAULT_SIDEBAR: SidebarLayout = { width: null, hidden: false };
 
 export class ViewState {
@@ -33,6 +44,7 @@ export class ViewState {
 	/** Sidebar sections the user has folded away. */
 	collapsed: string[] = $state.raw([]);
 	sidebar: SidebarLayout = $state.raw(DEFAULT_SIDEBAR);
+	childToggles: ChildToggles = $state.raw(NO_TOGGLES);
 	/** Called when something saved with the tab changed. */
 	onLayoutChange: () => void = () => {};
 	selection: Selection = $state.raw(EMPTY_SELECTION);
@@ -49,11 +61,12 @@ export class ViewState {
 			settings: this.settings,
 			today: this.today,
 			runQuery: (query) => this.store.runQuery(query),
+			isNestedOpen: (task, byDefault) => this.isNestedOpen(task, byDefault),
 		}),
 	);
 	rows: Row[] = $derived(this.content.sections.flatMap((s) => s.rows));
 
-	areas = $derived(projectList(this.snapshot.projects, this.snapshot.tasks, this.settings));
+	areas = $derived(projectList(this.snapshot.projects, this.snapshot.tasks, this.settings, this.today));
 	tags = $derived(nestedTags(this.snapshot.tasks, this.settings.tagsParent, this.settings));
 	favorites = $derived(
 		resolveFavorites(this.settings.favorites, {
@@ -74,9 +87,9 @@ export class ViewState {
 	});
 	inboxCount = $derived(inboxTasks(this.snapshot.tasks, this.settings).length);
 	dueCount = $derived(
-		upcomingSections(this.snapshot.tasks, this.today, this.settings, false)
+		upcomingSections(this.snapshot.tasks, this.today, this.settings, false, this.snapshot.projects.values())
 			.filter((s) => s.key === 'overdue' || s.key === this.today)
-			.reduce((n, s) => n + s.tasks.length, 0),
+			.reduce((n, s) => n + s.tasks.length + (s.projects?.length ?? 0), 0),
 	);
 
 	private readonly disposers: (() => void)[] = [];
@@ -113,6 +126,46 @@ export class ViewState {
 		const before = this.selection.keys.length ? this.rows : [];
 		change();
 		if (this.selection.keys.length) this.selection = reselect(this.selection, before, this.rows);
+	}
+
+	/** A task is identified by its note and its line's text, so the choice survives the line moving. */
+	private childKey(task: TaskItem): string {
+		return `${task.path}|${task.raw}`;
+	}
+
+	/** The nested items to list under a row. */
+	nestedItems(row: Row): ChildItem[] {
+		return row.nested === 'notes' ? notesOnly(row.task.children) : row.task.children;
+	}
+
+	/** What every nested item of a task counts as for the chip. A project row lists its subtasks as rows, so they are not in `nestedItems`. */
+	allNested(row: Row): ChildItem[] {
+		return row.task.children;
+	}
+
+	isNestedOpen(task: TaskItem, byDefault: boolean): boolean {
+		const key = this.childKey(task);
+		if (this.childToggles.open.includes(key)) return true;
+		if (this.childToggles.closed.includes(key)) return false;
+		return byDefault;
+	}
+
+	nestedOpen(row: Row): boolean {
+		return this.isNestedOpen(row.task, row.nestedOpen);
+	}
+
+	toggleNested(row: Row): void {
+		const key = this.childKey(row.task);
+		const open = !this.nestedOpen(row);
+		const without = (list: string[]) => list.filter((k) => k !== key);
+		const add = (list: string[]) => [...without(list), key].slice(-MAX_TOGGLES);
+		// Only a choice that differs from the default needs remembering.
+		const differs = open !== row.nestedOpen;
+		this.childToggles = {
+			open: open && differs ? add(this.childToggles.open) : without(this.childToggles.open),
+			closed: !open && differs ? add(this.childToggles.closed) : without(this.childToggles.closed),
+		};
+		this.onLayoutChange();
 	}
 
 	toggleSection(id: string): void {

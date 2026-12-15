@@ -1,13 +1,23 @@
 <script lang="ts">
 	import { isFavorite } from '../data/favorites';
+	import { dueUrgency } from '../data/selectors';
 	import type { ViewState } from '../state/viewState.svelte';
 	import { icon, type Host } from './dom';
+	import ProjectSettings from './ProjectSettings.svelte';
 	import TaskRow from './TaskRow.svelte';
 
 	let { view, host, narrow }: { view: ViewState; host: Host; narrow: boolean } = $props();
 
 	let content = $derived(view.content);
 	let favorite = $derived(view.currentFavorite);
+	/** Double-clicking empty space adds a task where the plus button would: this project, or the inbox. */
+	function addFromEmptySpace(event: MouseEvent) {
+		if (view.route.type !== 'project' && view.route.type !== 'inbox') return;
+		const target = event.target as HTMLElement;
+		if (target !== event.currentTarget && !target.classList.contains('purist-empty')) return;
+		view.perform('add');
+	}
+
 	let pinned = $derived(favorite ? isFavorite(view.settings.favorites, favorite) : false);
 </script>
 
@@ -83,7 +93,13 @@
 		</div>
 	</header>
 
-	<div class="purist-list" role="listbox" aria-multiselectable={!host.isMobile}>
+	{#if content.project}
+		<ProjectSettings {view} project={content.project} />
+	{/if}
+
+	<!-- A shortcut for the plus button; the button stays for keyboard and screen readers. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -->
+<div class="purist-list" role="listbox" aria-multiselectable={!host.isMobile} ondblclick={addFromEmptySpace}>
 		{#if content.error}
 			<pre class="purist-error">{content.error}</pre>
 		{:else if view.snapshot.indexing}
@@ -93,10 +109,21 @@
 		{:else}
 			{#each content.sections as section (section.key)}
 				{#if section.title}<h3>{section.title}</h3>{/if}
+				{#each section.projects ?? [] as project (project.path)}
+					<button
+						class="purist-project-due"
+						class:is-late={dueUrgency(project.due, view.today) === 'late'}
+						onclick={() => view.go({ type: 'project', path: project.path })}
+					>
+						<span use:icon={'folder'}></span>
+						<span class="purist-project-due-name">{project.name}</span>
+						<span class="purist-project-due-label">Project due</span>
+					</button>
+				{/each}
 				{#each section.rows as row (row.key)}
 					<TaskRow {row} {view} {host} />
 				{/each}
-				{#if section.title && section.rows.length === 0}
+				{#if section.title && section.rows.length === 0 && !section.projects?.length}
 					<p class="purist-empty">Nothing.</p>
 				{/if}
 			{/each}

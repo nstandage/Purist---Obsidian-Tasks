@@ -171,26 +171,111 @@ export function appendAtEnd(lines: string[], block: string[]): Splice {
 	return { start: at, remove: 0, insert: [...gap, ...block, ...trailing] };
 }
 
-/**
- * Appends a block at the end of the section under `headingSetting`, creating the
- * heading at the end of the file if it is missing.
- */
-export function appendUnderHeading(lines: string[], headingSetting: string, block: string[]): Splice {
-	const wanted = parseHeadingSetting(headingSetting);
+/** Index of the first line after the frontmatter, or 0 if there is none. */
+export function frontmatterEnd(lines: string[]): number {
+	if (lines[0]?.trim() !== '---') return 0;
+	const close = lines.findIndex((l, n) => n > 0 && l.trim() === '---');
+	return close > 0 ? close + 1 : 0;
+}
+
+function headingLine(setting: string): string {
+	const wanted = parseHeadingSetting(setting);
+	return `${'#'.repeat(wanted.level)} ${wanted.title}`;
+}
+
+function findHeading(lines: string[], setting: string): (Heading & { line: number }) | undefined {
+	const wanted = parseHeadingSetting(setting);
 	const headings = findHeadings(lines);
 	const same = (h: Heading) => h.title.toLowerCase() === wanted.title.toLowerCase();
-	const target =
-		headings.find((h) => same(h) && h.level === wanted.level) ?? headings.find((h) => same(h));
+	return headings.find((h) => same(h) && h.level === wanted.level) ?? headings.find((h) => same(h));
+}
+
+/** Inserts `block` straight after the frontmatter, keeping one blank line before whatever follows. */
+function insertAtTop(lines: string[], block: string[]): Splice {
+	const at = frontmatterEnd(lines);
+	const rest = lines.slice(at);
+	if (rest.every((l) => l.trim() === '')) return { start: at, remove: rest.length, insert: [...block, ''] };
+	return { start: at, remove: 0, insert: [...block, ...(lines[at]?.trim() === '' ? [] : [''])] };
+}
+
+export interface NoteHeadings {
+	actionsHeading: string;
+	notesHeading: string;
+}
+
+/**
+ * Appends a block at the end of a note's actions or notes section.
+ *
+ * A note is laid out as actions, then notes, then everything else. A missing
+ * actions heading is created at the top of the note (after any frontmatter), with
+ * the notes heading below it if that is missing too. A missing notes heading is
+ * created straight after the actions section.
+ */
+export function appendUnderHeading(
+	lines: string[],
+	headings: NoteHeadings,
+	kind: 'actions' | 'notes',
+	block: string[],
+): Splice {
+	const actions = findHeading(lines, headings.actionsHeading);
+	const notes = findHeading(lines, headings.notesHeading);
+	const target = kind === 'actions' ? actions : notes;
 	if (!target) {
-		const heading = `${'#'.repeat(wanted.level)} ${wanted.title}`;
-		const at = afterLastContent(lines, 0, lines.length);
-		const gap = at > 0 ? [''] : [];
-		const trailing = at === lines.length ? [''] : [];
-		return { start: at, remove: 0, insert: [...gap, heading, ...block, ...trailing] };
+		const actionsLine = headingLine(headings.actionsHeading);
+		const notesLine = headingLine(headings.notesHeading);
+		if (kind === 'actions') return insertAtTop(lines, [actionsLine, ...block, ...(notes ? [] : ['', notesLine])]);
+		if (!actions) return insertAtTop(lines, [actionsLine, '', notesLine, ...block]);
+		const end = sectionEnd(lines, actions);
+		const at = afterLastContent(lines, actions.line + 1, end);
+		// Whatever follows must stay a blank line away from the new section.
+		const next = lines[at];
+		const after = at === lines.length ? [''] : next !== undefined && next.trim() !== '' ? [''] : [];
+		return { start: at, remove: 0, insert: ['', notesLine, ...block, ...after] };
 	}
-	const next = headings.find((h) => h.line > target.line && h.level <= target.level);
-	const sectionEnd = next ? next.line : lines.length;
-	const at = afterLastContent(lines, target.line + 1, sectionEnd);
+	const at = afterLastContent(lines, target.line + 1, sectionEnd(lines, target));
 	const trailing = at === lines.length ? [''] : [];
 	return { start: at, remove: 0, insert: [...block, ...trailing] };
+}
+
+function sectionEnd(lines: string[], heading: Heading & { line: number }): number {
+	const next = findHeadings(lines).find((h) => h.line > heading.line && h.level <= heading.level);
+	return next ? next.line : lines.length;
+}
+
+const YAML_PLAIN = /^[A-Za-z0-9_][\w .\/-]*$/;
+const YAML_RESERVED = /^(true|false|null|yes|no|on|off|~)$/i;
+
+/** A string as a YAML value, quoted only if it has to be. */
+export function yamlText(value: string): string {
+	const text = value.trim();
+	if (text === '') return '';
+	if (YAML_PLAIN.test(text) && !YAML_RESERVED.test(text) && !/^[\d.+-]+$/.test(text) && !/ $/.test(text)) {
+		return text;
+	}
+	return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Sets one top-level frontmatter property, creating the property (or the whole
+ * frontmatter block) if needed. `value` is YAML text; null or blank clears it
+ * but keeps the key, so a template's empty property stays where it is.
+ * Returns null when nothing would change.
+ */
+export function setFrontmatterValue(lines: string[], key: string, value: string | null): Splice | null {
+	const text = value?.trim() ?? '';
+	const entry = text === '' ? `${key}:` : `${key}: ${text}`;
+	const end = frontmatterEnd(lines);
+	if (end === 0) {
+		return text === '' ? null : { start: 0, remove: 0, insert: ['---', entry, '---'] };
+	}
+	const close = end - 1;
+	const keyLine = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*:`);
+	const at = lines.findIndex((l, n) => n > 0 && n < close && keyLine.test(l));
+	if (at < 0) return text === '' ? null : { start: close, remove: 0, insert: [entry] };
+	// A list value continues on the following indented or "- " lines.
+	let last = at + 1;
+	while (last < close && /^([ \t]+\S|- |-$)/.test(lines[last] as string)) last++;
+	const old = lines.slice(at, last);
+	if (old.length === 1 && old[0] === entry) return null;
+	return { start: at, remove: last - at, insert: [entry] };
 }

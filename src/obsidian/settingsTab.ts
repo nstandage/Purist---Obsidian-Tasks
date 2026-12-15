@@ -48,6 +48,8 @@ export class PuristSettingTab extends PluginSettingTab {
 			.addText((t) =>
 				t.setValue(this.settings[key]).onChange((value) => {
 					const isPath = key === 'projectsFolder' || key === 'inboxFile';
+					// A blank heading would create "## " in notes, so keep the last real one.
+					if ((key === 'actionsHeading' || key === 'notesHeading') && value.trim() === '') return;
 					this.settings[key] = isPath ? cleanPath(value) : key === 'tagsParent' ? cleanTag(value) : value.trim();
 					this.save();
 				}),
@@ -81,11 +83,17 @@ export class PuristSettingTab extends PluginSettingTab {
 				});
 				t.inputEl.rows = 4;
 			});
-		this.text('Actions heading', 'Where a project’s tasks go.', 'actionsHeading');
+
+		heading('Project note layout');
+		containerEl.createEl('p', {
+			cls: 'setting-item-description',
+			text: 'A project note is laid out as actions, then notes, then everything else. When a heading is missing, Purist creates it: actions at the very top of the note (below the properties), notes right after them.',
+		});
+		this.text('Actions heading', 'Where new tasks go in a project, including tasks moved there.', 'actionsHeading');
 		this.text('Notes heading', 'Where notes go when a task becomes a project.', 'notesHeading');
 
 		heading('Project properties');
-		for (const key of ['status', 'area', 'parent', 'sequential', 'ongoing'] as const) {
+		for (const key of ['status', 'area', 'parent', 'sequential', 'ongoing', 'start', 'due'] as const) {
 			new Setting(containerEl).setName(`${key[0]!.toUpperCase()}${key.slice(1)} property`).addText((t) =>
 				t.setValue(this.settings.properties[key]).onChange((value) => {
 					this.settings.properties[key] = value.trim();

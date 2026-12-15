@@ -93,6 +93,15 @@
 .purist button.purist-project.is-on-hold {
 	opacity: 0.5;
 }
+.purist button.purist-project.is-not-started {
+	opacity: 0.6;
+}
+.purist button.purist-project.is-late .purist-nav-name {
+	color: var(--text-error);
+}
+.purist button.purist-project.is-soon .purist-nav-name {
+	color: var(--color-yellow);
+}
 .purist-nav-icon {
 	display: flex;
 	color: var(--text-accent);
@@ -289,6 +298,85 @@
 	width: 12px;
 	height: 12px;
 }
+.purist button.purist-nested-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-1);
+	height: auto;
+	margin-top: var(--size-2-1);
+	padding: 1px var(--size-4-2) 1px var(--size-2-2);
+	border-radius: 999px;
+	background: var(--background-modifier-hover);
+	box-shadow: none;
+	color: var(--text-muted);
+	font: inherit;
+	font-weight: var(--font-medium);
+	cursor: pointer;
+}
+.purist button.purist-nested-toggle:hover {
+	color: var(--text-normal);
+}
+/* Open subtasks are what is left to do, so they stand out. */
+.purist button.purist-nested-toggle.has-subtasks {
+	background: color-mix(in srgb, var(--color-yellow) 20%, transparent);
+	color: var(--color-yellow);
+}
+.purist button.purist-nested-toggle.has-subtasks:hover {
+	background: color-mix(in srgb, var(--color-yellow) 30%, transparent);
+	color: var(--color-yellow);
+}
+.purist-nested {
+	margin: var(--size-2-2) 0 var(--size-2-1) var(--size-2-2);
+	padding-left: var(--size-4-3);
+	border-left: 2px solid var(--background-modifier-border);
+}
+.purist-nested.has-subtasks {
+	border-left-color: color-mix(in srgb, var(--color-yellow) 55%, transparent);
+}
+.purist-nested-item {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-4-2);
+	padding: var(--size-2-1) 0;
+	padding-left: calc(var(--purist-nested-depth, 0) * 20px);
+	font-size: var(--font-ui-small);
+}
+.purist-nested-item.is-note {
+	color: var(--text-muted);
+	cursor: pointer;
+}
+.purist-nested-item.is-note:hover {
+	color: var(--text-normal);
+}
+.purist-nested-bullet {
+	flex-shrink: 0;
+	width: 18px;
+	text-align: center;
+	color: var(--text-faint);
+}
+.purist-nested-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.purist-nested-text .purist-date {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-1);
+	margin-left: var(--size-4-2);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+.purist-nested-text .purist-date svg {
+	width: 12px;
+	height: 12px;
+}
+.purist-nested-item button.purist-check {
+	width: 14px;
+	height: 14px;
+	min-width: 14px;
+	min-height: 14px;
+	margin-top: 3px;
+}
 .purist-date.is-overdue {
 	color: var(--text-error);
 }
@@ -303,6 +391,78 @@
 .purist-row.is-selected .purist-more,
 .purist.is-touch .purist-more {
 	visibility: visible;
+}
+
+/* Project settings, below the title of a project */
+.purist-project-settings {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-4-2) var(--size-4-4);
+	padding: 0 var(--size-4-4) var(--size-4-2);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+.purist-field {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-3);
+}
+.purist-field > span:first-child {
+	color: var(--text-faint);
+}
+.purist-field.is-check > span {
+	color: inherit;
+}
+.purist-field select,
+.purist-field input[type='date'] {
+	height: var(--input-height);
+	font-size: inherit;
+}
+.purist-field.is-late input[type='date'] {
+	color: var(--text-error);
+}
+.purist-field.is-soon input[type='date'] {
+	color: var(--color-yellow);
+}
+.purist.is-narrow .purist-project-settings {
+	padding-left: var(--size-4-2);
+	padding-right: var(--size-4-2);
+}
+
+/* A project listed among tasks in Upcoming */
+.purist button.purist-project-due {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: var(--size-4-2);
+	width: 100%;
+	height: auto;
+	padding: var(--size-2-3);
+	background: transparent;
+	box-shadow: none;
+	text-align: left;
+	cursor: pointer;
+}
+.purist button.purist-project-due:hover {
+	background: var(--background-modifier-hover);
+}
+.purist-project-due svg {
+	width: 18px;
+	height: 18px;
+	color: var(--text-accent);
+}
+.purist-project-due-name {
+	font-weight: var(--font-semibold);
+	overflow-wrap: anywhere;
+}
+.purist-project-due.is-late .purist-project-due-name {
+	color: var(--text-error);
+}
+.purist-project-due-label {
+	margin-left: auto;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
 }
 
 /* Narrow (phone) layout: one full-width column at a time. */

@@ -32,11 +32,15 @@ export interface Row {
 	depth: number;
 	dimmed: boolean;
 	source: string | null;
+	/** Which of the task's nested items to list under it: all, or only notes (subtasks are rows of their own). */
+	nested: 'all' | 'notes';
+	/** Whether nested items start out shown. A person's own choice for a task overrides this. */
+	nestedOpen: boolean;
 }
 
 export interface Content {
 	title: string;
-	sections: { key: string; title: string; rows: Row[] }[];
+	sections: { key: string; title: string; rows: Row[]; projects?: Project[] }[];
 	empty: string;
 	error: string | null;
 	project: Project | null;
@@ -51,6 +55,8 @@ export interface ContentInput {
 	settings: PuristSettings;
 	today: Day;
 	runQuery: (query: string) => { tasks: TaskItem[]; error: string | null };
+	/** Whether a task's nested items are shown, given what the view does by default. Closing a project task hides its subtask rows. */
+	isNestedOpen?: (task: TaskItem, byDefault: boolean) => boolean;
 }
 
 function makeRow(task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}): Row {
@@ -63,12 +69,15 @@ function makeRow(task: TaskItem, section: string, source: string | null, extra: 
 		depth: 0,
 		dimmed: false,
 		source,
+		nested: 'all',
+		nestedOpen: false,
 		...extra,
 	};
 }
 
 export function buildContent(input: ContentInput): Content {
 	const { route, tasks, projects, config, settings, today } = input;
+	const isNestedOpen = input.isNestedOpen ?? ((_task: TaskItem, byDefault: boolean) => byDefault);
 	/** Every list greys out tasks that cannot be started yet; a view may dim more. */
 	const row = (task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}) =>
 		makeRow(task, section, source, { dimmed: startsLater(task, today), ...extra });
@@ -80,12 +89,13 @@ export function buildContent(input: ContentInput): Content {
 		project: null,
 		perspective: null,
 	};
-	const listed = (sections: Section[], source: (task: TaskItem) => string | null) =>
+	const listed = (sections: Section[], source: (task: TaskItem) => string | null, extra: Partial<Row> = {}) =>
 		sections.map((s) => ({
 			key: s.key,
 			title: s.title,
 			// A source that only repeats the section heading is noise.
-			rows: s.tasks.map((t) => row(t, s.key, source(t) === s.title ? null : source(t))),
+			rows: s.tasks.map((t) => row(t, s.key, source(t) === s.title ? null : source(t), extra)),
+			projects: s.projects ?? [],
 		}));
 	/** The project, or the note a task lives in. */
 	const home = (task: TaskItem) => projects.get(task.path)?.name ?? noteName(task.path);
@@ -103,13 +113,14 @@ export function buildContent(input: ContentInput): Content {
 			};
 		}
 		case 'upcoming': {
-			const sections = upcomingSections(tasks, today, settings, settings.showOnStartDay);
-			const any = sections.some((s) => s.tasks.length);
+			const sections = upcomingSections(tasks, today, settings, settings.showOnStartDay, projects.values());
+			const any = sections.some((s) => s.tasks.length || s.projects?.length);
 			return {
 				...base,
 				title: 'Upcoming',
 				empty: 'Nothing due.',
-				sections: any ? listed(sections, home) : [],
+				// Upcoming is what you act on today, so what is nested under a task starts out shown.
+				sections: any ? listed(sections, home, { nestedOpen: true }) : [],
 			};
 		}
 		case 'perspective': {
@@ -144,11 +155,19 @@ export function buildContent(input: ContentInput): Content {
 			if (!project) return { ...base, title: noteName(route.path), empty: 'This project note no longer exists.' };
 			const view = projectView(tasks, project, settings, today);
 			const sections: Content['sections'] = [];
-			if (view.own.length) {
+			// A closed task hides the subtask rows under it, as well as its notes.
+			let hideBelow: number | null = null;
+			const shown = view.own.filter((r) => {
+				if (hideBelow !== null && r.depth > hideBelow) return false;
+				hideBelow = null;
+				if (r.task.children.some((c) => c.kind === 'task') && !isNestedOpen(r.task, true)) hideBelow = r.depth;
+				return true;
+			});
+			if (shown.length) {
 				sections.push({
 					key: 'own',
 					title: '',
-					rows: view.own.map((r) => row(r.task, 'own', null, { depth: r.depth, dimmed: r.dimmed })),
+					rows: shown.map((r) => row(r.task, 'own', null, { depth: r.depth, dimmed: r.dimmed, nested: 'notes', nestedOpen: true })),
 				});
 			}
 			if (view.linked.length) {

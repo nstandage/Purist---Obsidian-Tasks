@@ -6,7 +6,7 @@ import { displayBinding, LIST_ACTIONS, matchAction, type ListAction } from '../d
 import type { Route } from '../state/content';
 import { toggleFavorite, isFavorite } from '../data/favorites';
 import type { Favorite } from '../data/types';
-import { DEFAULT_SIDEBAR, ViewState, type SidebarLayout } from '../state/viewState.svelte';
+import { DEFAULT_SIDEBAR, NO_TOGGLES, ViewState, type ChildToggles, type SidebarLayout } from '../state/viewState.svelte';
 import App from '../ui/App.svelte';
 import type { Host } from '../ui/dom';
 import type PuristPlugin from '../main';
@@ -20,6 +20,13 @@ function finite(value: unknown, min: number): number | null {
 	return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.round(value)) : null;
 }
 
+function readToggles(saved: unknown): ChildToggles {
+	const list = (value: unknown) =>
+		Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
+	const data = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
+	return { open: list(data.open), closed: list(data.closed) };
+}
+
 function readSidebar(saved: Record<string, unknown>): SidebarLayout {
 	return { width: finite(saved.width, 0), hidden: saved.hidden === true };
 }
@@ -30,6 +37,7 @@ export class PuristView extends ItemView {
 	private route: Route = { type: 'inbox' };
 	private collapsed: string[] = [];
 	private sidebar: SidebarLayout = DEFAULT_SIDEBAR;
+	private childToggles: ChildToggles = NO_TOGGLES;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -59,11 +67,12 @@ export class PuristView extends ItemView {
 			route: this.state?.route ?? this.route,
 			collapsed: this.state?.collapsed ?? this.collapsed,
 			sidebar: this.state?.sidebar ?? this.sidebar,
+			children: this.state?.childToggles ?? this.childToggles,
 		};
 	}
 
 	override async setState(state: unknown, result: ViewStateResult): Promise<void> {
-		const saved = state as { route?: Route; collapsed?: unknown; sidebar?: unknown } | null;
+		const saved = state as { route?: Route; collapsed?: unknown; sidebar?: unknown; children?: unknown } | null;
 		if (saved?.route?.type) {
 			this.route = saved.route;
 			if (this.state) this.state.route = saved.route;
@@ -76,6 +85,10 @@ export class PuristView extends ItemView {
 			this.sidebar = readSidebar(saved.sidebar as Record<string, unknown>);
 			if (this.state) this.state.sidebar = this.sidebar;
 		}
+		if (saved?.children) {
+			this.childToggles = readToggles(saved.children);
+			if (this.state) this.state.childToggles = this.childToggles;
+		}
 		await super.setState(state, result);
 	}
 
@@ -85,6 +98,7 @@ export class PuristView extends ItemView {
 		state.route = this.route;
 		state.collapsed = this.collapsed;
 		state.sidebar = this.sidebar;
+		state.childToggles = this.childToggles;
 		state.onLayoutChange = () => this.app.workspace.requestSaveLayout();
 		this.state = state;
 
@@ -155,6 +169,7 @@ export class PuristView extends ItemView {
 		this.route = this.state?.route ?? this.route;
 		this.collapsed = this.state?.collapsed ?? this.collapsed;
 		this.sidebar = this.state?.sidebar ?? this.sidebar;
+		this.childToggles = this.state?.childToggles ?? this.childToggles;
 		this.state?.dispose();
 		this.state = null;
 	}

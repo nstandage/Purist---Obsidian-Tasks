@@ -2,7 +2,7 @@
 
 import { DEFAULT_BINDINGS, type Bindings } from './keys';
 import { cleanFavorites } from './favorites';
-import type { Favorite, GroupBy, Perspective, VaultLayout } from './types';
+import type { Day, Favorite, GroupBy, Perspective, VaultLayout } from './types';
 
 export const SCHEMA_VERSION = 1;
 
@@ -12,6 +12,8 @@ export interface PropertyNames {
 	parent: string;
 	sequential: string;
 	ongoing: string;
+	start: string;
+	due: string;
 }
 
 export interface PuristSettings extends VaultLayout {
@@ -35,7 +37,7 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	excludedFolders: ['Templates', 'Weekly Plans'],
 	actionsHeading: '## Actions',
 	notesHeading: '## Ideas & Notes',
-	properties: { status: 'status', area: 'area', parent: 'parent', sequential: 'sequential', ongoing: 'ongoing' },
+	properties: { status: 'status', area: 'area', parent: 'parent', sequential: 'sequential', ongoing: 'ongoing', start: 'start', due: 'due' },
 	activeStatus: 'active',
 	onHoldStatus: 'on-hold',
 	ongoingStatus: 'ongoing',
@@ -88,6 +90,8 @@ export function loadSettings(saved: unknown): PuristSettings {
 		schemaVersion: SCHEMA_VERSION,
 		projectsFolder: cleanPath(data.projectsFolder ?? DEFAULT_SETTINGS.projectsFolder),
 		inboxFile: cleanPath(data.inboxFile ?? DEFAULT_SETTINGS.inboxFile),
+		actionsHeading: data.actionsHeading?.trim() || DEFAULT_SETTINGS.actionsHeading,
+		notesHeading: data.notesHeading?.trim() || DEFAULT_SETTINGS.notesHeading,
 		tagsParent: cleanTag(data.tagsParent ?? DEFAULT_SETTINGS.tagsParent),
 		excludedFolders: (data.excludedFolders ?? DEFAULT_SETTINGS.excludedFolders).map(cleanPath).filter(Boolean),
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
@@ -95,4 +99,14 @@ export function loadSettings(saved: unknown): PuristSettings {
 		perspectives: (data.perspectives ?? []).map(toPerspective),
 		favorites: cleanFavorites(data.favorites),
 	};
+}
+
+/** A date property as a day. Accepts 2026-12-20, 2026.12.20 and 2026/12/20, with or without a time. */
+export function parseDay(value: unknown): Day | null {
+	const m = typeof value === 'string' ? /^\s*(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/.exec(value) : null;
+	if (!m) return null;
+	const [y, mo, d] = [m[1], m[2], m[3]].map(Number) as [number, number, number];
+	const date = new Date(Date.UTC(y, mo - 1, d));
+	if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
+	return date.toISOString().slice(0, 10);
 }

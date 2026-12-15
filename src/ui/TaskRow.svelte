@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { describeChildren } from '../data/children';
 	import { relativeDay } from '../data/display';
 	import type { Row } from '../state/content';
 	import type { ViewState } from '../state/viewState.svelte';
@@ -9,6 +10,10 @@
 
 	let selected = $derived(view.selection.keys.includes(row.key));
 	let task = $derived(row.task);
+	let nested = $derived(view.nestedItems(row));
+	/** What the chip counts: in a project view the subtasks are rows of their own, but closing hides them too. */
+	let counted = $derived(view.allNested(row));
+	let nestedOpen = $derived(view.nestedOpen(row));
 	let element: HTMLElement | undefined = $state();
 
 	$effect(() => {
@@ -60,8 +65,23 @@
 		<div class="purist-text">
 			<TaskText text={task.text} onlink={(target) => host.openLink(target, task.path)} />
 		</div>
-		{#if row.source || task.due || task.start || task.scheduled || task.recurrence || task.blocked}
+		{#if row.source || task.due || task.start || task.scheduled || task.recurrence || task.blocked || counted.length}
 			<div class="purist-meta">
+				{#if counted.length}
+					<button
+						class="purist-nested-toggle"
+						class:has-subtasks={counted.some((c) => c.kind === 'task')}
+						aria-expanded={nestedOpen}
+						aria-label={`${nestedOpen ? 'Hide' : 'Show'} ${describeChildren(counted)}`}
+						onclick={(e) => {
+							e.stopPropagation();
+							view.toggleNested(row);
+						}}
+						ondblclick={(e) => e.stopPropagation()}
+					>
+						<span use:icon={nestedOpen ? 'chevron-down' : 'chevron-right'}></span>{describeChildren(counted)}
+					</button>
+				{/if}
 				{#if task.due}
 					<span
 						class="purist-date"
@@ -90,6 +110,54 @@
 				{#if row.source}
 					<span class="purist-source">{row.source}</span>
 				{/if}
+			</div>
+		{/if}
+		{#if nested.length && nestedOpen}
+			<div class="purist-nested" class:has-subtasks={nested.some((c) => c.kind === 'task')}>
+				{#each nested as child (child.line)}
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div
+						class="purist-nested-item"
+						class:is-note={child.kind === 'note'}
+						style:--purist-nested-depth={child.depth}
+						onclick={(e) => {
+							e.stopPropagation();
+							if (child.kind === 'note') void view.actions.openNote(task.path, child.line);
+						}}
+						ondblclick={(e) => e.stopPropagation()}
+					>
+						{#if child.kind === 'task'}
+							{@const sub = child.task}
+							<button
+								class="purist-check clickable-icon"
+								class:is-in-progress={sub.statusType === 'IN_PROGRESS'}
+								data-priority={PRIORITY[sub.priority] ?? ''}
+								aria-label="Complete subtask"
+								onclick={(e) => {
+									e.stopPropagation();
+									void view.actions.complete([sub]);
+								}}
+							></button>
+							<span class="purist-nested-text">
+								<TaskText text={sub.text} onlink={(target) => host.openLink(target, sub.path)} />
+								{#if sub.due}
+									<span
+										class="purist-date"
+										class:is-overdue={sub.due < view.today}
+										class:is-today={sub.due === view.today}
+									>
+										<span use:icon={'calendar'}></span>{relativeDay(sub.due, view.today)}
+									</span>
+								{/if}
+							</span>
+						{:else}
+							<span class="purist-nested-bullet" aria-hidden="true">•</span>
+							<span class="purist-nested-text">
+								<TaskText text={child.text} onlink={(target) => host.openLink(target, task.path)} />
+							</span>
+						{/if}
+					</div>
+				{/each}
 			</div>
 		{/if}
 	</div>

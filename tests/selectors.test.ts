@@ -3,17 +3,19 @@ import { bindingFor, DEFAULT_BINDINGS, keyConflicts, LIST_ACTIONS, matchAction, 
 import { click, only, reselect, step } from '../src/data/selection';
 import {
 	availableTasks,
+	dueUrgency,
 	groupTasks,
 	inboxTasks,
 	isLive,
 	nestedTags,
 	projectList,
 	projectView,
+	statusOptions,
 	tagName,
 	tasksWithTag,
 	upcomingSections,
 } from '../src/data/selectors';
-import { loadSettings } from '../src/data/settings';
+import { loadSettings, parseDay } from '../src/data/settings';
 import type { Project } from '../src/data/types';
 import { layout, task, TODAY } from './fakes';
 
@@ -26,6 +28,8 @@ function project(name: string, extra: Partial<Project> = {}): Project {
 		parentPath: null,
 		sequential: false,
 		ongoing: false,
+		start: null,
+		due: null,
 		...extra,
 	};
 }
@@ -113,7 +117,7 @@ describe('ongoing status', () => {
 	const open = [task({ path: held.path, line: 1 })];
 
 	it('lists ongoing projects, never flags them as stalled, and offers them as a destination', () => {
-		const rows = projectList(projects(walk, held, done), open, layout).flatMap((g) => g.rows);
+		const rows = projectList(projects(walk, held, done), open, layout, TODAY).flatMap((g) => g.rows);
 		expect(rows.map((r) => [r.project.name, r.stalled])).toEqual([
 			['Held', false],
 			['Walk', false],
@@ -125,7 +129,7 @@ describe('ongoing status', () => {
 	it('still flags an active project with no tasks, and honours the ongoing property', () => {
 		const idle = project('Idle');
 		const flagged = project('Flagged', { ongoing: true });
-		const rows = projectList(projects(idle, flagged), [], layout).flatMap((g) => g.rows);
+		const rows = projectList(projects(idle, flagged), [], layout, TODAY).flatMap((g) => g.rows);
 		expect(rows.map((r) => [r.project.name, r.stalled])).toEqual([
 			['Flagged', false],
 			['Idle', true],
@@ -176,7 +180,7 @@ describe('project list and view', () => {
 	const all = projects(child, held, parent, done);
 
 	it('groups by area, indents by parent and marks stalled', () => {
-		const groups = projectList(all, [], layout);
+		const groups = projectList(all, [], layout, TODAY);
 		expect(groups.map((g) => g.area)).toEqual(['Home', 'Work']);
 		expect(groups[1]!.rows.map((r) => [r.project.name, r.depth, r.stalled])).toEqual([
 			['Parent', 0, true],
@@ -337,5 +341,70 @@ describe('tags', () => {
 		expect(loadSettings({ tagsParent: ' #context/ ' }).tagsParent).toBe('context');
 		expect(loadSettings({}).tagsParent).toBe('context');
 		expect(loadSettings({ tagsParent: '' }).tagsParent).toBe('');
+	});
+});
+
+describe('project dates', () => {
+	const due = (name: string, day: string | null, extra: Partial<Project> = {}) => project(name, { due: day, ...extra });
+
+	it('lists projects due in Upcoming among the tasks, overdue first, skipping paused and finished ones', () => {
+		const list = projects(
+			due('Late', '2026-12-01'),
+			due('Now', TODAY),
+			due('Later', '2027-01-05'),
+			due('Held', TODAY, { status: 'on-hold' }),
+			due('Done', TODAY, { status: 'completed' }),
+			due('Undated', null),
+		);
+		const sections = upcomingSections([task({ line: 1, due: TODAY })], TODAY, layout, false, list.values());
+		const named = (key: string) => sections.find((s) => s.key === key)?.projects?.map((p) => p.name);
+		expect(sections.map((s) => s.key)).toEqual(['overdue', TODAY, '2026-12-11', '2027-01-05']);
+		expect(named('overdue')).toEqual(['Late']);
+		expect(named(TODAY)).toEqual(['Now']);
+		expect(named('2027-01-05')).toEqual(['Later']);
+		expect(sections.find((s) => s.key === TODAY)?.tasks).toHaveLength(1);
+	});
+
+	it('flags a due date that is past (red) or from today to three days out (orange), but not one far off or on a paused project', () => {
+		expect(dueUrgency('2026-12-01', TODAY)).toBe('late');
+		expect(dueUrgency(TODAY, TODAY)).toBe('soon');
+		expect(dueUrgency('2026-12-13', TODAY)).toBe('soon');
+		expect(dueUrgency('2026-12-14', TODAY)).toBeNull();
+		expect(dueUrgency(null, TODAY)).toBeNull();
+		const rows = projectList(
+			projects(due('Late', '2026-12-01'), due('Held', '2026-12-01', { status: 'on-hold' })),
+			[],
+			layout,
+			TODAY,
+		).flatMap((g) => g.rows);
+		expect(rows.map((r) => [r.project.name, r.urgency])).toEqual([
+			['Held', null],
+			['Late', 'late'],
+		]);
+	});
+
+	it('holds back a project’s tasks until its start date, unless one is due', () => {
+		const p = project('Later', { start: '2027-01-01' });
+		const open = [task({ path: p.path, line: 1 }), task({ path: p.path, line: 2, due: TODAY })];
+		expect(availableTasks(open, open, projects(p), TODAY, layout).map((t) => t.line)).toEqual([2]);
+		expect(projectView(open, p, layout, TODAY).own.map((r) => r.dimmed)).toEqual([true, true]);
+		const started = project('Now', { start: TODAY });
+		expect(availableTasks(open, open, projects(started), TODAY, layout)).toHaveLength(2);
+		expect(projectList(projects(p), [], layout, TODAY)[0]!.rows[0]!.notStarted).toBe(true);
+	});
+
+	it('offers the configured statuses first, then others in use, then the current one', () => {
+		const all = [project('A', { status: 'someday' }), project('B', { status: 'active' }), project('C', { status: '' })];
+		expect(statusOptions(all, layout, 'archived')).toEqual(['active', 'on-hold', 'ongoing', 'archived', 'someday']);
+	});
+
+	it('reads dates written in common ways and nothing else', () => {
+		expect(parseDay('2026-12-20')).toBe('2026-12-20');
+		expect(parseDay('2026.12.20')).toBe('2026-12-20');
+		expect(parseDay('2026-1-5T09:30')).toBe('2026-01-05');
+		expect(parseDay('2026-13-40')).toBeNull();
+		expect(parseDay('soon')).toBeNull();
+		expect(parseDay(null)).toBeNull();
+		expect(parseDay(20261220)).toBeNull();
 	});
 });

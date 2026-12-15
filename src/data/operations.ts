@@ -7,6 +7,7 @@ import {
 	dedent,
 	linePrefix,
 	parseCheckbox,
+	setFrontmatterValue,
 	splitDoc,
 	type Splice,
 } from './lines';
@@ -97,7 +98,7 @@ export function replaceTask(vault: VaultPort, task: TaskRef, text: string): Prom
 	);
 }
 
-/** Adds a new line under a project's actions heading, or to the end of the inbox file. */
+/** Adds a new line under a project's actions heading, or to the end of the inbox file. A project without the heading gets it at the top. */
 export function addTask(
 	vault: VaultPort,
 	text: string,
@@ -113,8 +114,26 @@ export function addTask(
 			plan: (lines) => [
 				projectPath === null
 					? appendAtEnd(lines, block)
-					: appendUnderHeading(lines, layout.actionsHeading, block),
+					: appendUnderHeading(lines, layout, 'actions', block),
 			],
+		},
+	]);
+}
+
+/** Sets one frontmatter property of a project note (YAML text, or null to clear it). */
+export function setProjectProperty(
+	vault: VaultPort,
+	path: string,
+	key: string,
+	value: string | null,
+): Promise<FileChange[]> {
+	return runTransaction(vault, [
+		{
+			path,
+			plan(lines) {
+				const splice = setFrontmatterValue(lines, key, value);
+				return splice ? [splice] : [];
+			},
 		},
 	]);
 }
@@ -182,7 +201,7 @@ export async function moveTasks(
 	if (blocks.length === 0) return [];
 	const moved = blocks.flatMap((b) => dedent(b.lines, linePrefix(b.ref.raw)));
 	return runTransaction(vault, [
-		{ path: destination, plan: (lines) => [appendUnderHeading(lines, layout.actionsHeading, moved)] },
+		{ path: destination, plan: (lines) => [appendUnderHeading(lines, layout, 'actions', moved)] },
 		...removeBlocks(blocks),
 	]);
 }
@@ -226,13 +245,13 @@ export function moveTaskIntoProject(
 	if (actions.length) {
 		steps.push({
 			path: projectPath,
-			plan: (lines) => [appendUnderHeading(lines, layout.actionsHeading, actions)],
+			plan: (lines) => [appendUnderHeading(lines, layout, 'actions', actions)],
 		});
 	}
 	if (notes.length) {
 		steps.push({
 			path: projectPath,
-			plan: (lines) => [appendUnderHeading(lines, layout.notesHeading, notes)],
+			plan: (lines) => [appendUnderHeading(lines, layout, 'notes', notes)],
 		});
 	}
 	steps.push(...removeBlocks([block]));

@@ -141,6 +141,10 @@
 						class="purist-nav purist-project"
 						class:is-active={active({ type: 'project', path: row.project.path })}
 						class:is-on-hold={row.onHold}
+						class:is-not-started={row.notStarted}
+						class:is-late={row.urgency === 'late'}
+						class:is-soon={row.urgency === 'soon'}
+						title={row.project.due ? `Due ${row.project.due}` : undefined}
 						style:--purist-depth={row.depth}
 						onclick={() => view.go({ type: 'project', path: row.project.path })}
 						oncontextmenu={(event) => host.favoriteMenu(event, { type: 'project', path: row.project.path })}

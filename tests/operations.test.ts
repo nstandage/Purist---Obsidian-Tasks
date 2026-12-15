@@ -7,6 +7,7 @@ import {
 	moveTasks,
 	readBlocks,
 	replaceTask,
+	setProjectProperty,
 } from '../src/data/operations';
 import { cancelLine, projectNameFrom } from '../src/data/taskLine';
 import { ConflictError, revert } from '../src/data/transaction';
@@ -81,7 +82,7 @@ describe('move', () => {
 		const vault = vaultWith();
 		vault.files.set('4. Projects/Empty.md', 'text\n');
 		await moveTasks(vault, [vault.ref(INBOX, '\t- [ ] #task Child one')], '4. Projects/Empty.md', layout);
-		expect(vault.get('4. Projects/Empty.md')).toBe('text\n\n## Actions\n- [ ] #task Child one\n');
+		expect(vault.get('4. Projects/Empty.md')).toBe('## Actions\n- [ ] #task Child one\n\n## Ideas & Notes\n\ntext\n');
 	});
 
 	it('does not move a selected child twice', async () => {
@@ -330,5 +331,123 @@ describe('task to project', () => {
 	it('names the project from the description', () => {
 		expect(projectNameFrom('Plan [[Trip|the trip]] #context/errand: part 1/2?')).toBe('Plan the trip part 1 2');
 		expect(projectNameFrom('See [site](https://example.com) #a ^x1')).toBe('See site');
+	});
+});
+
+describe('a note without the headings', () => {
+	const add = async (content: string, text = '- [ ] #task New') => {
+		const vault = new FakeVault({ [PROJECT]: content });
+		const changes = await addTask(vault, text, PROJECT, layout);
+		return { vault, changes, result: vault.get(PROJECT) };
+	};
+
+	it('gets Actions at the very top, below the properties, then Notes, then the rest', async () => {
+		const { result } = await add('---\nstatus: active\n---\nSome text\n\n- a list\n');
+		expect(result).toBe(
+			'---\nstatus: active\n---\n## Actions\n- [ ] #task New\n\n## Ideas & Notes\n\nSome text\n\n- a list\n',
+		);
+	});
+
+	it('does not double up blank lines when the note already starts with one', async () => {
+		const { result } = await add('---\nstatus: active\n---\n\nSome text\n');
+		expect(result).toBe('---\nstatus: active\n---\n## Actions\n- [ ] #task New\n\n## Ideas & Notes\n\nSome text\n');
+	});
+
+	it('fills an empty note and one with only properties', async () => {
+		expect((await add('')).result).toBe('## Actions\n- [ ] #task New\n\n## Ideas & Notes\n');
+		expect((await add('---\nstatus: active\n---\n')).result).toBe(
+			'---\nstatus: active\n---\n## Actions\n- [ ] #task New\n\n## Ideas & Notes\n',
+		);
+	});
+
+	it('only adds Actions when Notes already exists further down', async () => {
+		const { result } = await add('Intro\n\n## Ideas & Notes\n- idea\n');
+		expect(result).toBe('## Actions\n- [ ] #task New\n\nIntro\n\n## Ideas & Notes\n- idea\n');
+	});
+
+	it('leaves Notes alone when adding a task to a note that has Actions', async () => {
+		const { result } = await add('## Actions\n- [ ] #task Old\n\n## Links\nbody\n');
+		expect(result).toBe('## Actions\n- [ ] #task Old\n- [ ] #task New\n\n## Links\nbody\n');
+	});
+
+	it('undoes cleanly', async () => {
+		const original = '---\nstatus: active\n---\nSome text\n';
+		const { vault, changes } = await add(original);
+		await revert(vault, changes);
+		expect(vault.get(PROJECT)).toBe(original);
+	});
+
+	it('adds Notes right after the Actions section when only Notes is missing', async () => {
+		const vault = new FakeVault({ [INBOX]: inbox, [PROJECT]: '## Actions\n- [ ] #task Old\n\n## Links\nx\n' });
+		await moveTaskIntoProject(
+			vault,
+			(await readBlocks(vault, [vault.ref(INBOX, '- [ ] #task Parent')]))[0]!,
+			PROJECT,
+			layout,
+			config,
+		);
+		expect(vault.get(PROJECT)).toBe(
+			'## Actions\n- [ ] #task Old\n- [ ] #task Child one\n- [ ] #task plain child\n\n## Ideas & Notes\n- a note\n\t- deeper note\n\n## Links\nx\n',
+		);
+	});
+
+	it('respects custom headings', async () => {
+		const vault = new FakeVault({ [PROJECT]: 'text\n' });
+		await addTask(vault, '- [ ] x', PROJECT, { ...layout, actionsHeading: '### Next', notesHeading: '### Log' });
+		expect(vault.get(PROJECT)).toBe('### Next\n- [ ] x\n\n### Log\n\ntext\n');
+	});
+});
+
+describe('project properties', () => {
+	const set = async (content: string, key: string, value: string | null) => {
+		const vault = new FakeVault({ [PROJECT]: content });
+		const changes = await setProjectProperty(vault, PROJECT, key, value);
+		return { vault, changes, result: vault.get(PROJECT) };
+	};
+
+	it('replaces an existing value, keeping every other line', async () => {
+		expect((await set('---\nstatus: active\ndue: 2026-12-01\n---\nbody\n', 'due', '2026-12-25')).result).toBe(
+			'---\nstatus: active\ndue: 2026-12-25\n---\nbody\n',
+		);
+	});
+
+	it('adds a missing property at the end of the frontmatter', async () => {
+		expect((await set('---\nstatus: active\n---\nbody\n', 'start', '2026-12-25')).result).toBe(
+			'---\nstatus: active\nstart: 2026-12-25\n---\nbody\n',
+		);
+	});
+
+	it('creates frontmatter when the note has none', async () => {
+		expect((await set('body\n', 'status', 'active')).result).toBe('---\nstatus: active\n---\nbody\n');
+	});
+
+	it('clears a value but keeps the key, and does nothing to a key that is not there', async () => {
+		expect((await set('---\ndue: 2026-12-01\n---\n', 'due', null)).result).toBe('---\ndue:\n---\n');
+		const none = await set('---\nstatus: active\n---\n', 'due', null);
+		expect(none.changes).toEqual([]);
+		expect(none.vault.writes).toEqual([]);
+	});
+
+	it('replaces a list value whole, and does not mistake a longer key for the key', async () => {
+		expect((await set('---\nstatus:\n  - a\n  - b\ndue-note: x\n---\n', 'status', 'active')).result).toBe(
+			'---\nstatus: active\ndue-note: x\n---\n',
+		);
+		expect((await set('---\ndue-note: x\n---\n', 'due', '2026-12-25')).result).toBe(
+			'---\ndue-note: x\ndue: 2026-12-25\n---\n',
+		);
+	});
+
+	it('ignores a "due:" line in the body and writes nothing when the value is unchanged', async () => {
+		expect((await set('---\nstatus: a\n---\ndue: 2026-01-01\n', 'due', '2026-12-25')).result).toBe(
+			'---\nstatus: a\ndue: 2026-12-25\n---\ndue: 2026-01-01\n',
+		);
+		expect((await set('---\ndue: 2026-12-25\n---\n', 'due', '2026-12-25')).vault.writes).toEqual([]);
+	});
+
+	it('undoes', async () => {
+		const original = '---\nstatus: active\n---\nbody\n';
+		const { vault, changes } = await set(original, 'start', '2026-12-25');
+		await revert(vault, changes);
+		expect(vault.get(PROJECT)).toBe(original);
 	});
 });

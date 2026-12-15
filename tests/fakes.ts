@@ -78,6 +78,7 @@ export function task(overrides: Partial<TaskItem> & { path?: string; line?: numb
 		recurrence: '',
 		blocked: false,
 		linkedProjects: [],
+		children: [],
 		...overrides,
 	};
 }

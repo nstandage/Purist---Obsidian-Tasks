@@ -2,9 +2,10 @@
 // cache) into one snapshot, and refreshes it when files change.
 
 import { getLinkpath, TFile, type App, type Component, type EventRef } from 'obsidian';
-import type { PuristSettings } from '../data/settings';
+import { parseDay, type PuristSettings } from '../data/settings';
 import { isProjectNote } from '../data/selectors';
 import { removeGlobalFilter } from '../data/taskLine';
+import { childrenOf } from '../data/children';
 import { splitDoc } from '../data/lines';
 import { DEFAULT_TASKS_CONFIG, isOpen, type Day, type Project, type TaskItem, type TasksConfig } from '../data/types';
 import { loadTasksConfig, tasksStatus, type TasksApiTask } from './tasksPlugin';
@@ -51,6 +52,9 @@ export class TaskStore {
 	private timer: number | null = null;
 	private cacheState = '';
 	private started = false;
+	/** Note lines by path, for reading what is nested under a task. Valid while the file's mtime is unchanged. */
+	private noteLines = new Map<string, { mtime: number; lines: string[] }>();
+	private reading = new Set<string>();
 
 	constructor(
 		private readonly app: App,
@@ -128,6 +132,7 @@ export class TaskStore {
 					.queryTasks('not done', path)
 					.filter((t) => isOpen(t.status.type))
 					.map((t) => this.toItem(t, projects, blocked, config));
+				this.attachChildren(tasks, config);
 				const indexing = tasks.length === 0 && this.cacheState !== '' && this.cacheState !== 'Warm';
 				next = { problem: null, indexing, tasks, projects, config };
 			} catch (error) {
@@ -137,6 +142,46 @@ export class TaskStore {
 		}
 		this.snapshot = next;
 		for (const listener of this.listeners) listener(next);
+	}
+
+	/** Fills in each task's subtasks and notes from the note's lines, reading notes it has not seen yet. */
+	private attachChildren(tasks: TaskItem[], config: TasksConfig): void {
+		const byPath = new Map<string, TaskItem[]>();
+		for (const task of tasks) byPath.set(task.path, [...(byPath.get(task.path) ?? []), task]);
+		const unread: string[] = [];
+		for (const [path, list] of byPath) {
+			const file = this.app.vault.getAbstractFileByPath(path);
+			const cached = this.noteLines.get(path);
+			if (!(file instanceof TFile)) continue;
+			if (!cached || cached.mtime !== file.stat.mtime) {
+				if (!this.reading.has(path)) unread.push(path);
+				continue;
+			}
+			const atLine = new Map(list.map((t) => [t.line, t]));
+			for (const task of list) {
+				// A task that moved since the note was read is left without children rather than given the wrong ones.
+				if (cached.lines[task.line] === task.raw) {
+					task.children = childrenOf(cached.lines, task.line, (line) => atLine.get(line), config);
+				}
+			}
+		}
+		for (const path of this.noteLines.keys()) if (!byPath.has(path)) this.noteLines.delete(path);
+		if (unread.length) void this.readNotes(unread);
+	}
+
+	private async readNotes(paths: string[]): Promise<void> {
+		for (const path of paths) this.reading.add(path);
+		try {
+			for (const path of paths) {
+				const file = this.app.vault.getAbstractFileByPath(path);
+				if (!(file instanceof TFile)) continue;
+				const mtime = file.stat.mtime;
+				this.noteLines.set(path, { mtime, lines: splitDoc(await this.app.vault.cachedRead(file)).lines });
+			}
+		} finally {
+			for (const path of paths) this.reading.delete(path);
+		}
+		this.scheduleRefresh();
 	}
 
 	private toItem(
@@ -174,6 +219,7 @@ export class TaskStore {
 			recurrence: t.recurrenceRule ?? '',
 			blocked: blocked.has(key),
 			linkedProjects,
+			children: [],
 		};
 	}
 
@@ -200,6 +246,8 @@ export class TaskStore {
 				parentPath: parentFile?.path ?? null,
 				sequential: String(fm[names.sequential]) === 'true',
 				ongoing: String(fm[names.ongoing]) === 'true',
+				start: parseDay(fm[names.start]),
+				due: parseDay(fm[names.due]),
 			});
 		}
 		return projects;

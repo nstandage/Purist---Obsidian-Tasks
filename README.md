@@ -34,6 +34,12 @@ This tests, builds, bumps the version in `package.json`, `manifest.json` and `ve
 
 The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then projects by area. The tags section lists the tags nested under a parent tag (`#context` by default, set in Settings → Tags), without the parent, so `#context/waiting` appears as **waiting**. Click one to see every open task with that tag. Tasks in excluded folders are left out. An orange dot marks a stalled project (active, not ongoing, no open tasks).
 
+**Project settings.** Every project view has a row under the title for its **status**, **start** and **due** dates and **sequential**. Changing one writes the note's properties (`status`, `start`, `due`, `sequential` by default; the names are settings) and can be undone. Dates are blank unless you set them.
+
+Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. In the sidebar its name turns orange when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start. Perspectives are Tasks queries, so they cannot include projects.
+
+**Missing headings.** A project note is laid out as actions, then notes, then everything else. When you add or move a task into a note that lacks the Actions heading, Purist creates it at the very top (below the properties), with the Notes heading under it, and leaves the rest of the note after them. Both headings are settings.
+
 Project status decides where a project shows up: `active`, `on-hold` (dimmed) and `ongoing` are listed in the sidebar and offered when you move a task; anything else (`completed`, `dropped`, `someday`…) is not. **`ongoing`** is for a project with no end, such as a channel or a business. It is listed like an active project and counts as active for "Only available", but is never flagged as stalled. Each status value is a setting, and the ongoing one can be left blank to turn it off. The older `ongoing: true` property still works the same way.
 
 | Key | In a list |

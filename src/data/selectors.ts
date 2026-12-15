@@ -37,6 +37,8 @@ export interface Section {
 	key: string;
 	title: string;
 	tasks: TaskItem[];
+	/** Projects due in this section (Upcoming only). They are not tasks, so they are listed apart. */
+	projects?: Project[];
 }
 
 function dayTitle(day: Day): string {
@@ -54,19 +56,30 @@ function byPriority(a: TaskItem, b: TaskItem): number {
 	return a.priority - b.priority || byFileOrder(a, b);
 }
 
-/** Overdue, Today, Tomorrow, then one section per later day that has tasks. */
+/** Projects that count as due: live, not on hold, with a due date. */
+function dueProjects(projects: Iterable<Project>, layout: VaultLayout): Project[] {
+	return [...projects].filter((p) => p.due !== null && isLive(p, layout) && p.status !== layout.onHoldStatus);
+}
+
+/**
+ * Overdue, Today, Tomorrow, then one section per later day that has tasks or
+ * projects due. A project is not a task, so Tasks cannot list it: Purist adds it.
+ */
 export function upcomingSections(
 	tasks: TaskItem[],
 	today: Day,
 	layout: VaultLayout,
 	showOnStartDay: boolean,
+	projects: Iterable<Project> = [],
 ): Section[] {
 	const tomorrow = addDays(today, 1);
 	const overdue: TaskItem[] = [];
+	const overdueProjects: Project[] = [];
 	const days = new Map<Day, TaskItem[]>([
 		[today, []],
 		[tomorrow, []],
 	]);
+	const dayProjects = new Map<Day, Project[]>();
 	for (const task of tasks) {
 		if (isExcluded(task.path, layout)) continue;
 		let day = task.due;
@@ -79,14 +92,29 @@ export function upcomingSections(
 		if (day < today) overdue.push(task);
 		else days.set(day, [...(days.get(day) ?? []), task]);
 	}
+	for (const project of dueProjects(projects, layout)) {
+		const due = project.due as Day;
+		if (due < today) overdueProjects.push(project);
+		else {
+			if (!days.has(due)) days.set(due, []);
+			dayProjects.set(due, [...(dayProjects.get(due) ?? []), project]);
+		}
+	}
+	const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { numeric: true });
 	const sections: Section[] = [];
-	if (overdue.length) {
+	if (overdue.length || overdueProjects.length) {
 		overdue.sort((a, b) => (a.due as string).localeCompare(b.due as string) || byPriority(a, b));
-		sections.push({ key: 'overdue', title: 'Overdue', tasks: overdue });
+		overdueProjects.sort((a, b) => (a.due as string).localeCompare(b.due as string) || byName(a, b));
+		sections.push({ key: 'overdue', title: 'Overdue', tasks: overdue, projects: overdueProjects });
 	}
 	for (const day of [...days.keys()].sort()) {
 		const title = day === today ? 'Today' : day === tomorrow ? 'Tomorrow' : dayTitle(day);
-		sections.push({ key: day, title, tasks: (days.get(day) as TaskItem[]).sort(byPriority) });
+		sections.push({
+			key: day,
+			title,
+			tasks: (days.get(day) as TaskItem[]).sort(byPriority),
+			projects: (dayProjects.get(day) ?? []).sort(byName),
+		});
 	}
 	return sections;
 }
@@ -107,6 +135,36 @@ export function isLive(project: Project, layout: VaultLayout): boolean {
 		project.status === layout.onHoldStatus ||
 		hasStatus(project, layout.ongoingStatus)
 	);
+}
+
+/**
+ * Status values to offer for a project: the configured ones first, then every
+ * other value already used in the vault (such as "someday"), then its own.
+ */
+export function statusOptions(projects: Iterable<Project>, layout: VaultLayout, current: string): string[] {
+	const configured = [layout.activeStatus, layout.onHoldStatus, layout.ongoingStatus].filter((s) => s !== '');
+	const others = new Set<string>();
+	for (const p of projects) if (p.status !== '') others.add(p.status);
+	if (current !== '') others.add(current);
+	for (const status of configured) others.delete(status);
+	return [...new Set(configured), ...[...others].sort((a, b) => a.localeCompare(b))];
+}
+
+/** Whether the project's own start date is still ahead. Its tasks wait for it. */
+export function hasNotStarted(project: Project, today: Day): boolean {
+	return project.start !== null && project.start > today;
+}
+
+/** How pressing a project's due date is: `late` once it has passed, `soon` from today until three days out. */
+export type DueUrgency = 'late' | 'soon' | null;
+
+/** A project due within this many days is flagged as due soon. */
+const DUE_SOON_DAYS = 3;
+
+export function dueUrgency(due: Day | null, today: Day): DueUrgency {
+	if (!due) return null;
+	if (due < today) return 'late';
+	return due <= addDays(today, DUE_SOON_DAYS) ? 'soon' : null;
 }
 
 /** Path -> line of the first open task in that note. */
@@ -141,6 +199,7 @@ export function availableTasks(
 		if (project.status !== '' && project.status !== layout.activeStatus && !hasStatus(project, layout.ongoingStatus)) {
 			return false;
 		}
+		if (hasNotStarted(project, today)) return false;
 		return !project.sequential || first.get(task.path) === task.line;
 	});
 }
@@ -219,6 +278,10 @@ export interface ProjectRow {
 	onHold: boolean;
 	/** Active, not ongoing (by status or property), and without a next action. */
 	stalled: boolean;
+	/** The project's due date is close or past, unless it is on hold. */
+	urgency: DueUrgency;
+	/** Its start date is still ahead. */
+	notStarted: boolean;
 }
 
 export interface AreaGroup {
@@ -231,6 +294,7 @@ export function projectList(
 	projects: Map<string, Project>,
 	open: TaskItem[],
 	layout: VaultLayout,
+	today: Day,
 ): AreaGroup[] {
 	const shown = [...projects.values()].filter((p) => isLive(p, layout));
 	const withTasks = new Set(open.map((t) => t.path));
@@ -249,7 +313,14 @@ export function projectList(
 			if (seen.has(p.path)) return;
 			seen.add(p.path);
 			const onHold = p.status === layout.onHoldStatus;
-			rows.push({ project: p, depth, onHold, stalled: !onHold && !isOngoing(p, layout) && !withTasks.has(p.path) });
+			rows.push({
+				project: p,
+				depth,
+				onHold,
+				stalled: !onHold && !isOngoing(p, layout) && !withTasks.has(p.path),
+				urgency: onHold ? null : dueUrgency(p.due, today),
+				notStarted: hasNotStarted(p, today),
+			});
 			for (const child of members.filter((c) => c.parentPath === p.path)) visit(child, depth + 1);
 		};
 		for (const p of members) if (!p.parentPath || !paths.has(p.parentPath)) visit(p, 0);
@@ -287,7 +358,11 @@ export function projectView(
 			while (stack.length && (stack[stack.length - 1] as number) >= width) stack.pop();
 			const depth = stack.length;
 			stack.push(width);
-			return { task, depth, dimmed: (project.sequential && index > 0) || startsLater(task, today) };
+			return {
+				task,
+				depth,
+				dimmed: (project.sequential && index > 0) || startsLater(task, today) || hasNotStarted(project, today),
+			};
 		});
 	const linked = open
 		.filter(

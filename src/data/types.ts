@@ -32,7 +32,14 @@ export interface TaskItem extends TaskRef {
 	blocked: boolean;
 	/** Paths of project notes this line links to. */
 	linkedProjects: string[];
+	/** Open subtasks and notes under this line, read from the note. Empty until the note has been read. */
+	children: ChildItem[];
 }
+
+/** Something nested under a task. `depth` counts from the task's own children (0). */
+export type ChildItem =
+	| { kind: 'task'; line: number; depth: number; task: TaskItem }
+	| { kind: 'note'; line: number; depth: number; text: string };
 
 export interface Project {
 	path: string;
@@ -43,6 +50,9 @@ export interface Project {
 	parentPath: string | null;
 	sequential: boolean;
 	ongoing: boolean;
+	/** Start and due dates from the note's properties. Tasks cannot see these, so Purist reads them itself. */
+	start: Day | null;
+	due: Day | null;
 }
 
 export type GroupBy =
