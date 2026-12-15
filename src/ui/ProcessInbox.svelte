@@ -2,6 +2,7 @@
 	import { displayBinding, PROCESS_ACTIONS, type Bindings, type ProcessAction } from '../data/keys';
 	import { noteName, relativeDay } from '../data/display';
 	import type { ProcessState } from '../state/processState.svelte';
+	import { describeChildren } from '../data/children';
 	import TaskText from './TaskText.svelte';
 
 	let {
@@ -37,10 +38,12 @@
 	const BUTTONS: [ProcessAction, string][] = [
 		['processMove', 'Move'],
 		['processEditMove', 'Edit details'],
-		['processNewProject', 'New project'],
+		['processNewProject', 'Turn into project'],
+		['processAddToNewProject', 'Add to new project'],
 		['processSkip', 'Skip'],
 		['processComplete', 'Complete'],
 		['processCancel', 'Cancel task'],
+		['processDelete', 'Delete'],
 	];
 </script>
 
@@ -51,12 +54,41 @@
 	{:else}
 		<div class="purist-process-count">{process.queue.length} to process · from {noteName(task.path)}</div>
 		<div class="purist-process-task">
-			<TaskText text={task.text} onlink={(target) => onlink(target, task.path)} />
+			<input
+				type="text"
+				class="purist-process-title"
+				aria-label="Task title"
+				value={process.title}
+				oninput={(e) => process.setTitle(e.currentTarget.value)}
+				onkeydown={(e) => {
+					// Enter finishes the title; it must not also move the task.
+					if (e.key !== 'Enter' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+					e.preventDefault();
+					e.stopPropagation();
+					input?.focus();
+				}}
+			/>
 			<div class="purist-meta">
 				{#if task.due}<span>Due {relativeDay(task.due, today)}</span>{/if}
 				{#if task.start}<span>Starts {relativeDay(task.start, today)}</span>{/if}
 				{#if task.recurrence}<span>{task.recurrence}</span>{/if}
 			</div>
+			{#if task.children.length}
+				<div class="purist-process-children" title="These move or are deleted along with the task">
+					<div class="purist-process-children-title">{describeChildren(task.children)}</div>
+					{#each task.children as child (child.line)}
+						<div class="purist-process-child" style:--purist-nested-depth={child.depth}>
+							<span aria-hidden="true">{child.kind === 'task' ? '☐' : '•'}</span>
+							<span>
+								<TaskText
+									text={child.kind === 'task' ? child.task.text : child.text}
+									onlink={(target) => onlink(target, task.path)}
+								/>
+							</span>
+						</div>
+					{/each}
+				</div>
+			{/if}
 		</div>
 		<input
 			bind:this={input}
@@ -77,7 +109,7 @@
 					ondblclick={() => void process.perform('processMove')}
 				>
 					{#if choice === 'new'}
-						<span class="purist-nav-name">Create new project</span>
+						<span class="purist-nav-name">Turn into new project</span>
 					{:else}
 						<span class="purist-nav-name">{choice.name}</span>
 						<span class="purist-count">{choice.area ?? ''}</span>
@@ -87,7 +119,7 @@
 		</div>
 		<div class="purist-process-buttons">
 			{#each BUTTONS as [action, label] (action)}
-				{#if action !== 'processNewProject' || process.choices.at(-1) === 'new'}
+				{#if process.canCreateProjects || (action !== 'processNewProject' && action !== 'processAddToNewProject')}
 					<button
 						class:mod-cta={action === 'processMove'}
 						disabled={process.busy}

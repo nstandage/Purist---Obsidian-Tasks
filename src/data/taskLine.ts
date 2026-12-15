@@ -58,6 +58,28 @@ export function removeGlobalFilter(text: string, filter: string): string {
 }
 
 /**
+ * Swaps a task's title in its line, leaving dates, priority and the rest alone.
+ * `oldText` is the title as shown (global filter removed), so the global filter
+ * is allowed between its words and put back if the new title replaced it.
+ * Null if the title cannot be found in the line.
+ */
+export function retitleLine(raw: string, oldText: string, newText: string, config: TasksConfig): string | null {
+	const box = parseCheckbox(raw);
+	const words = oldText.split(/\s+/).filter(Boolean);
+	const title = newText.replace(/\s+/g, ' ').trim();
+	if (!box || !words.length || !title) return null;
+	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const filter = config.globalFilter ? `(?:${escape(config.globalFilter)}[ \\t]+)?` : '';
+	const pattern = new RegExp(words.map(escape).join(`[ \\t]+${filter}`));
+	const start = raw.length - box.rest.length;
+	const found = pattern.exec(raw.slice(start));
+	if (!found) return null;
+	const from = start + found.index;
+	const line = raw.slice(0, from) + title + raw.slice(from + found[0].length);
+	return ensureGlobalFilter(line, config);
+}
+
+/**
  * A note name from a task description. Dates and IDs are already absent from a
  * Tasks description; this drops tags and link syntax and forbidden characters.
  */

@@ -9,12 +9,15 @@ import type { Actions } from '../obsidian/actions';
 import type { ProjectChoice } from '../obsidian/modals';
 import type { Snapshot, TaskStore } from '../obsidian/store';
 
+const identity = (task: TaskItem) => `${task.key}\n${task.raw}`;
+
 export class ProcessState {
 	snapshot: Snapshot = $state.raw() as Snapshot;
 	skipped: Skipped = $state.raw(new Map());
 	query = $state('');
 	highlighted = $state(0);
 	busy = $state(false);
+	private draft: { id: string; value: string } | null = $state.raw(null);
 
 	queue: TaskItem[] = $derived.by(() =>
 		remaining(inboxTasks(this.snapshot.tasks, this.settings()), this.skipped),
@@ -34,6 +37,21 @@ export class ProcessState {
 		}
 		return this.actions.canCreateProjects ? [...found, 'new' as const] : found;
 	});
+
+	/** The title in the text box: what the user typed for this task, else its own. */
+	get title(): string {
+		const task = this.current;
+		if (!task) return '';
+		return this.draft?.id === identity(task) ? this.draft.value : task.text;
+	}
+
+	setTitle(value: string): void {
+		if (this.current) this.draft = { id: identity(this.current), value };
+	}
+
+	get canCreateProjects(): boolean {
+		return this.actions.canCreateProjects;
+	}
 
 	private readonly unsubscribe: () => void;
 
@@ -65,6 +83,7 @@ export class ProcessState {
 	}
 
 	private next(): void {
+		this.draft = null;
 		this.query = '';
 		this.highlighted = 0;
 	}
@@ -79,29 +98,56 @@ export class ProcessState {
 		}
 	}
 
+	/** Runs `work` with the inbox locked, like `guarded` but returning its result. */
+	private async locked<T>(work: () => Promise<T>): Promise<T | undefined> {
+		if (this.busy) return undefined;
+		this.busy = true;
+		try {
+			return await work();
+		} finally {
+			this.busy = false;
+		}
+	}
+
 	async perform(action: ProcessAction): Promise<void> {
 		const task = this.current;
 		if (!task || this.busy) return;
 		const choice = this.choices[this.highlighted];
+		const title = this.title;
+		/** The title the user typed, or the task's own if blank. */
+		const named = { ...task, text: title.trim() || task.text };
 		switch (action) {
 			case 'processMove':
 				if (!choice) return;
-				return this.guarded(() =>
-					choice === 'new' ? this.actions.taskToProject(task) : this.actions.moveTo([task], choice.path),
-				);
+				return this.guarded(async () => {
+					// A new project is named from the typed title; nothing to rewrite in the line.
+					if (choice === 'new') return this.actions.taskToProject(named);
+					const renamed = await this.actions.retitle(task, title);
+					return renamed ? this.actions.moveTo([renamed], choice.path) : false;
+				});
 			case 'processEditMove': {
 				if (!choice) return;
+				const renamed = await this.locked(() => this.actions.retitle(task, title));
+				if (!renamed) return;
+				const current = { ...task, ...renamed, text: named.text };
 				// Not guarded while the modal is open: Esc there never answers.
-				const edited = await this.actions.edit(task);
+				const edited = await this.actions.edit(current);
 				if (!edited) return;
 				return this.guarded(() =>
 					choice === 'new'
-						? this.actions.taskToProject({ ...task, ...edited })
+						? this.actions.taskToProject({ ...current, ...edited })
 						: this.actions.moveTo([edited], choice.path),
 				);
 			}
 			case 'processNewProject':
-				return this.guarded(() => this.actions.taskToProject(task));
+				return this.guarded(() => this.actions.taskToProject(named));
+			case 'processAddToNewProject':
+				return this.guarded(() =>
+					this.actions.addToNewProject([task], async () => {
+						const renamed = await this.actions.retitle(task, title);
+						return renamed ? [renamed] : null;
+					}),
+				);
 			case 'processSkip':
 				this.skipped = skip(this.skipped, task);
 				return this.next();
@@ -109,6 +155,8 @@ export class ProcessState {
 				return this.guarded(() => this.actions.complete([task]));
 			case 'processCancel':
 				return this.guarded(() => this.actions.cancel([task]));
+			case 'processDelete':
+				return this.guarded(() => this.actions.delete([task]));
 		}
 	}
 }

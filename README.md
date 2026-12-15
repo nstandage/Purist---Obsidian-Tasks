@@ -48,7 +48,8 @@ Project status decides where a project shows up: `active`, `on-hold` (dimmed) an
 | ⇧↑ ⇧↓, ⌘click, ⇧click | Select several |
 | Space | Complete |
 | M | Move to a project |
-| ⌫ | Cancel (`[-]`, never delete) |
+| ⌫ | Cancel (`[-]`, the task stays in the note) |
+| ⌘⌫ | Delete the line from its note |
 | ↵ or double-click | Edit in the Tasks modal |
 | N | Add a task |
 | O | Jump to the line in its note |
@@ -59,18 +60,27 @@ Project status decides where a project shows up: `active`, `on-hold` (dimmed) an
 | ↵ | Move to the chosen project |
 | ⌘↵ | Edit details, then move |
 | ⌘⇧P | Turn the task into a project |
+| ⌘⇧N | Add the task to a new project (asks for a name, creates it, moves the task in) |
 | ⌘→ | Skip |
 | ⌘D | Complete |
 | ⌘⌫ | Cancel |
+| ⌘⇧⌫ | Delete the line from its note |
 
 All keys can be changed in Purist's settings, which flags conflicts. Every action is also in the row's **…** menu (or right-click).
 
 Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has a default hotkey.
 
+### Process Inbox: titles, subtasks and notes
+
+- **The title is a text box.** The project search still has focus first; click the title to fix a typo. The new title is written into the line (dates, priority and the rest are left alone) when you **Move**, **Edit details** or **Add to new project**, and is used as the suggested name for **Turn into project**. Skip, Complete, Cancel and Delete ignore it. Enter in the title returns to the project search.
+- **Subtasks and notes under the task are listed beneath it.** They move with it, and are deleted with it. Complete and Cancel only change the task's own line.
+- **An open subtask is also a task in its own right,** so if its parent is skipped, completed or cancelled it comes up later as its own inbox item. A plain note on its own line (not under a task) is never shown or touched.
+
 ### Behaviour worth knowing
 
 - **Writes are checked.** If a line changed since Purist read it, nothing is written. A move writes the destination first, and is rolled back if the source then fails.
 - **Cancelling a recurring task ends it.** No next occurrence is created, the same as Tasks' own "set status to cancelled" command. (Unlike that command, Purist leaves the other fields in their original order.)
+- **Delete removes the line for good,** along with any indented subtasks and notes under it. Purist asks first when that is more than one line. ⌘Z undoes it.
 - **Undo is one level.** It refuses if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
 - **A cancelled project template** (a `status` or `area` of `null`) leaves your task untouched. The half-made note stays so you can finish or delete it.
 - **Excluded folders** are left out of Inbox, Upcoming and project views. A perspective shows whatever its query matches.

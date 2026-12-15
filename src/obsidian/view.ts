@@ -231,6 +231,7 @@ export class PuristView extends ItemView {
 		}
 		menu.addSeparator();
 		add('cancel', 'x');
+		add('delete', 'trash');
 		menu.showAtMouseEvent(event);
 	}
 }

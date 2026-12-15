@@ -9,6 +9,7 @@ export const LIST_ACTIONS = {
 	complete: 'Complete',
 	move: 'Move to project',
 	cancel: 'Cancel task',
+	delete: 'Delete task',
 	edit: 'Edit in Tasks',
 	undo: 'Undo',
 	add: 'Add task',
@@ -19,9 +20,11 @@ export const PROCESS_ACTIONS = {
 	processMove: 'Move and show next',
 	processEditMove: 'Edit details, then move',
 	processNewProject: 'Turn into new project',
+	processAddToNewProject: 'Add to new project',
 	processSkip: 'Skip',
 	processComplete: 'Complete',
 	processCancel: 'Cancel task',
+	processDelete: 'Delete task',
 } as const;
 
 export type ListAction = keyof typeof LIST_ACTIONS;
@@ -37,6 +40,7 @@ export const DEFAULT_BINDINGS: Bindings = {
 	complete: 'Space',
 	move: 'M',
 	cancel: 'Backspace',
+	delete: 'Mod+Backspace',
 	edit: 'Enter',
 	undo: 'Mod+Z',
 	add: 'N',
@@ -44,9 +48,11 @@ export const DEFAULT_BINDINGS: Bindings = {
 	processMove: 'Enter',
 	processEditMove: 'Mod+Enter',
 	processNewProject: 'Mod+Shift+P',
+	processAddToNewProject: 'Mod+Shift+N',
 	processSkip: 'Mod+ArrowRight',
 	processComplete: 'Mod+D',
 	processCancel: 'Mod+Backspace',
+	processDelete: 'Mod+Shift+Backspace',
 };
 
 export interface KeyPress {

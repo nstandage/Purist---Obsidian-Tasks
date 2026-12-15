@@ -242,6 +242,8 @@ export class ViewState {
 				return void this.actions.move(tasks);
 			case 'cancel':
 				return void this.actions.cancel(tasks);
+			case 'delete':
+				return void this.actions.delete(tasks);
 			case 'edit':
 				if (tasks.length === 1 && first) void this.actions.edit(first);
 				return;

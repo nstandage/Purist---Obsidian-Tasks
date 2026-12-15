@@ -7,6 +7,7 @@ import {
 	addTask,
 	cancelTasks,
 	completeTasks,
+	deleteBlocks,
 	moveTaskIntoProject,
 	moveTasks,
 	readBlocks,
@@ -16,7 +17,7 @@ import {
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
-import { projectNameFrom } from '../data/taskLine';
+import { projectNameFrom, retitleLine } from '../data/taskLine';
 import { revert, type FileChange } from '../data/transaction';
 import type { Project, TaskItem, TaskRef } from '../data/types';
 import { pickProject, confirmAction, promptForName } from './modals';
@@ -112,6 +113,34 @@ export class Actions {
 	}
 
 	/**
+	 * Removes the tasks' lines from their notes, children included. Asks first
+	 * when that takes more than one line.
+	 */
+	async delete(tasks: TaskRef[]): Promise<boolean> {
+		if (!tasks.length) return false;
+		let blocks: Awaited<ReturnType<typeof readBlocks>>;
+		try {
+			blocks = await readBlocks(this.vault, tasks);
+		} catch (error) {
+			new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
+		}
+		const extra = blocks.reduce((sum, b) => sum + b.lines.length - 1, 0);
+		if (blocks.length > 1 || extra > 0) {
+			const what = blocks.length === 1 ? 'this task' : `these ${blocks.length} tasks`;
+			const children = extra > 0 ? ` and the ${extra} indented line${extra === 1 ? '' : 's'} under ${blocks.length === 1 ? 'it' : 'them'}` : '';
+			const go = await confirmAction(
+				this.app,
+				'Delete from the note?',
+				`This removes ${what}${children}. Undo brings them back.`,
+				'Delete',
+			);
+			if (!go) return false;
+		}
+		return this.write(this.count('Delete', tasks), () => deleteBlocks(this.vault, blocks));
+	}
+
+	/**
 	 * Opens the Tasks modal and writes the result. False if nothing was changed.
 	 * (If the modal is dismissed with Esc, Tasks never answers, so nothing here
 	 * may be left waiting on it.)
@@ -127,6 +156,22 @@ export class Actions {
 		const lines = text.split('\n');
 		const offset = Math.max(0, lines.findIndex((l) => /\[[ /]\]/.test(l)));
 		return { path: task.path, line: task.line + offset, raw: lines[offset] as string };
+	}
+
+	/**
+	 * Writes a new title into the task's line. Returns where the task is now
+	 * (the same ref when the title is unchanged), or null if it could not be written.
+	 */
+	async retitle(task: TaskRef & { text: string }, title: string): Promise<TaskRef | null> {
+		const next = title.replace(/\s+/g, ' ').trim();
+		if (!next || next === task.text) return task;
+		const raw = retitleLine(task.raw, task.text, next, this.store.snapshot.config);
+		if (raw === null) {
+			new Notice('Purist: could not find the title in the line. Use Edit details to change it.', 8000);
+			return null;
+		}
+		const ok = await this.write('Rename', () => replaceTask(this.vault, task, raw));
+		return ok ? { path: task.path, line: task.line, raw } : null;
 	}
 
 	async add(project: Project | null): Promise<boolean> {
@@ -177,8 +222,24 @@ export class Actions {
 		if (choice !== 'new') return this.moveTo(tasks, choice.path);
 		// One task becomes the project; several are moved into a new one.
 		if (tasks.length === 1) return this.taskToProject(tasks[0] as TaskItem);
+		return this.addToNewProject(tasks);
+	}
+
+	/**
+	 * Prompts for a name, creates an empty project and moves the tasks into it.
+	 * `prepare` runs once the project exists (so a cancelled prompt changes
+	 * nothing) and may return the tasks' new refs, or null to stop.
+	 */
+	async addToNewProject(tasks: TaskRef[], prepare?: () => Promise<TaskRef[] | null>): Promise<boolean> {
+		if (!tasks.length) return false;
+		if (!this.canCreateProjects) {
+			new Notice('Purist: set a QuickAdd choice in settings to create projects.');
+			return false;
+		}
 		const file = await this.newProject();
-		return file ? this.moveTo(tasks, file.path) : false;
+		if (!file) return false;
+		const ready = prepare ? await prepare() : tasks;
+		return ready ? this.moveTo(ready, file.path) : false;
 	}
 
 	/** Prompts for a name and creates an empty project. */

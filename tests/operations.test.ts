@@ -3,13 +3,14 @@ import {
 	addTask,
 	cancelTasks,
 	completeTasks,
+	deleteBlocks,
 	moveTaskIntoProject,
 	moveTasks,
 	readBlocks,
 	replaceTask,
 	setProjectProperty,
 } from '../src/data/operations';
-import { cancelLine, projectNameFrom } from '../src/data/taskLine';
+import { cancelLine, projectNameFrom, retitleLine } from '../src/data/taskLine';
 import { ConflictError, revert } from '../src/data/transaction';
 import { config, FakeVault, fakeToggle, layout, TODAY } from './fakes';
 
@@ -226,6 +227,41 @@ describe('cancel', () => {
 		await cancelTasks(vault, [vault.ref(INBOX, '- [ ] #task Water plants 🔁 every week when done')], config, TODAY);
 		expect(vault.get(INBOX).match(/Water plants/g)).toHaveLength(1);
 		expect(vault.get(INBOX).split('\n')).toHaveLength(inbox.split('\n').length);
+	});
+});
+
+describe('delete', () => {
+	it('removes the line with its children and leaves the rest', async () => {
+		const vault = vaultWith();
+		const blocks = await readBlocks(vault, [vault.ref(INBOX, '- [ ] #task Parent')]);
+		await deleteBlocks(vault, blocks);
+		expect(vault.get(INBOX)).toBe(
+			'---\ndate-created: 2026.12.07\n---\n\n- [ ] #task Same text\n- [ ] #task Same text\n- [ ] #task Water plants 🔁 every week when done\n',
+		);
+		expect(vault.writes).toEqual([INBOX]);
+	});
+
+	it('deletes only the selected one of two identical tasks', async () => {
+		const vault = vaultWith();
+		const blocks = await readBlocks(vault, [vault.ref(INBOX, '- [ ] #task Same text', 1)]);
+		await deleteBlocks(vault, blocks);
+		expect(vault.get(INBOX).match(/Same text/g)).toHaveLength(1);
+	});
+
+	it('refuses, writing nothing, if the line changed', async () => {
+		const vault = vaultWith();
+		const blocks = await readBlocks(vault, [vault.ref(INBOX, '- [ ] #task Water plants 🔁 every week when done')]);
+		vault.files.set(INBOX, vault.get(INBOX).replace('Water plants', 'Water the plants'));
+		await expect(deleteBlocks(vault, blocks)).rejects.toThrow(ConflictError);
+		expect(vault.writes).toEqual([]);
+	});
+
+	it('can be undone', async () => {
+		const vault = vaultWith();
+		const blocks = await readBlocks(vault, [vault.ref(INBOX, '- [ ] #task Parent')]);
+		const changes = await deleteBlocks(vault, blocks);
+		await revert(vault, changes);
+		expect(vault.get(INBOX)).toBe(inbox);
 	});
 });
 
@@ -449,5 +485,40 @@ describe('project properties', () => {
 		const { vault, changes } = await set(original, 'start', '2026-12-25');
 		await revert(vault, changes);
 		expect(vault.get(PROJECT)).toBe(original);
+	});
+});
+
+describe('retitle', () => {
+	const filtered = { ...config, globalFilter: '#task' };
+
+	it('changes only the title and keeps dates, priority and block ids', () => {
+		expect(retitleLine('- [ ] #task Buy milk 📅 2026-12-20 ⏫ ^abc', 'Buy milk', 'Buy oat milk', filtered)).toBe(
+			'- [ ] #task Buy oat milk 📅 2026-12-20 ⏫ ^abc',
+		);
+	});
+
+	it('keeps indentation, finds a title the filter was inside, and restores the filter', () => {
+		expect(retitleLine('\t- [ ] Call #task Sam back', 'Call Sam back', 'Ring Sam', filtered)).toBe(
+			'\t- [ ] #task Ring Sam',
+		);
+	});
+
+	it('puts a missing global filter back', () => {
+		expect(retitleLine('- [ ] #task Old', 'Old', 'New', filtered)).toBe('- [ ] #task New');
+	});
+
+	it('collapses whitespace in the new title and refuses a blank one', () => {
+		expect(retitleLine('- [ ] #task Old', 'Old', '  New   title ', filtered)).toBe('- [ ] #task New title');
+		expect(retitleLine('- [ ] #task Old', 'Old', '   ', filtered)).toBeNull();
+	});
+
+	it('returns null when the title is not in the line', () => {
+		expect(retitleLine('- [ ] #task Something else', 'Old', 'New', filtered)).toBeNull();
+	});
+
+	it('works without a global filter', () => {
+		expect(retitleLine('- [ ] Water plants 🔁 every week', 'Water plants', 'Water the plants', { ...config, globalFilter: '' })).toBe(
+			'- [ ] Water the plants 🔁 every week',
+		);
 	});
 });

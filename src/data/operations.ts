@@ -184,6 +184,11 @@ function removeBlocks(blocks: TaskBlock[]): Step[] {
 	}));
 }
 
+/** Deletes task blocks, children included. Nothing is written if a line changed since it was read. */
+export function deleteBlocks(vault: VaultPort, blocks: TaskBlock[]): Promise<FileChange[]> {
+	return runTransaction(vault, removeBlocks(blocks));
+}
+
 /**
  * Moves tasks with their children under the destination's actions heading.
  * The destination is written first. Tasks already there are left alone.
