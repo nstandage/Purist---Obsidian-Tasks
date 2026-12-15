@@ -26,10 +26,13 @@
 	let input: HTMLInputElement | undefined = $state();
 	let list: HTMLElement | undefined = $state();
 	let task = $derived(process.current);
+	// A refresh makes new task objects for the same task. Keying on text keeps the
+	// effect from running again, and from pulling focus out of the title box.
+	let taskId = $derived(task ? `${task.key}\n${task.raw}` : '');
 
 	// Keep the project search focused as each task appears.
 	$effect(() => {
-		if (task && !process.busy && !isMobile) input?.focus();
+		if (taskId && !process.busy && !isMobile) input?.focus();
 	});
 	$effect(() => {
 		list?.children[process.highlighted]?.scrollIntoView({ block: 'nearest' });

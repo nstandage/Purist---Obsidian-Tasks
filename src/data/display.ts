@@ -9,7 +9,16 @@ export type Segment =
 	| { kind: 'url'; value: string; target: string };
 
 const PATTERN =
-	/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]]*)\]\(([^)\s]+)\)|(https?:\/\/[^\s)]+)|(?<=^|\s)(#[^\s#]+)/g;
+	/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]]*)\]\(([^)\s]+)\)|(https?:\/\/[^\s)]*[^\s).,;:!?'"])|(?<=^|\s)(#[^\s#]+)/g;
+
+/** `decodeURI`, but a stray `%` leaves the text as written instead of throwing. */
+function safeDecode(href: string): string {
+	try {
+		return decodeURI(href);
+	} catch {
+		return href;
+	}
+}
 
 export function segments(text: string): Segment[] {
 	const out: Segment[] = [];
@@ -23,7 +32,7 @@ export function segments(text: string): Segment[] {
 			out.push({
 				kind: external ? 'url' : 'link',
 				value: label || href,
-				target: external ? href : decodeURI(href),
+				target: external ? href : safeDecode(href),
 			});
 		} else if (url) out.push({ kind: 'url', value: url, target: url });
 		else out.push({ kind: 'tag', value: tag as string });

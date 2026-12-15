@@ -58,7 +58,7 @@ function byPriority(a: TaskItem, b: TaskItem): number {
 
 /** Projects that count as due: live, not on hold, with a due date. */
 function dueProjects(projects: Iterable<Project>, layout: VaultLayout): Project[] {
-	return [...projects].filter((p) => p.due !== null && isLive(p, layout) && p.status !== layout.onHoldStatus);
+	return [...projects].filter((p) => p.due !== null && isLive(p, layout) && !hasStatus(p, layout.onHoldStatus));
 }
 
 /**
@@ -85,8 +85,8 @@ export function upcomingSections(
 		let day = task.due;
 		if (!day && showOnStartDay) {
 			// Shown on that one day only, so a past day never becomes overdue.
-			const other = task.scheduled ?? task.start;
-			if (other && other >= today) day = other;
+			const other = [task.scheduled, task.start].find((d) => d && d >= today);
+			if (other) day = other;
 		}
 		if (!day) continue;
 		if (day < today) overdue.push(task);
@@ -132,7 +132,7 @@ export function isOngoing(project: Project, layout: VaultLayout): boolean {
 export function isLive(project: Project, layout: VaultLayout): boolean {
 	return (
 		project.status === layout.activeStatus ||
-		project.status === layout.onHoldStatus ||
+		hasStatus(project, layout.onHoldStatus) ||
 		hasStatus(project, layout.ongoingStatus)
 	);
 }
@@ -242,7 +242,7 @@ function labelsFor(
 		case 'priority':
 			return [{ order: String(task.priority), title: PRIORITY_NAMES[task.priority] ?? 'No priority' }];
 		case 'tag': {
-			const tags = task.tags.filter((t) => t !== globalFilter);
+			const tags = [...new Set(task.tags)].filter((t) => t !== globalFilter);
 			return tags.length ? tags.map((t) => named(t, '')) : [named(null, 'No tags')];
 		}
 		case 'folder': {
@@ -250,6 +250,18 @@ function labelsFor(
 			return [named(slash < 0 ? '/' : task.path.slice(0, slash), '/')];
 		}
 	}
+}
+
+/**
+ * Named groups sort by name, with numbers read as numbers; the "none" group
+ * (key `1`) is last. The first character is compared on its own, so a name that
+ * starts with a digit cannot be read as part of the number before it.
+ */
+function byGroupKey(a: Section, b: Section): number {
+	return (
+		a.key.charCodeAt(0) - b.key.charCodeAt(0) ||
+		a.key.slice(1).localeCompare(b.key.slice(1), undefined, { numeric: true })
+	);
 }
 
 /** Groups tasks, keeping the query's order inside each group. */
@@ -269,7 +281,7 @@ export function groupTasks(
 			groups.set(order, section);
 		}
 	}
-	return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+	return [...groups.values()].sort(byGroupKey);
 }
 
 export interface ProjectRow {
@@ -312,7 +324,7 @@ export function projectList(
 		const visit = (p: Project, depth: number) => {
 			if (seen.has(p.path)) return;
 			seen.add(p.path);
-			const onHold = p.status === layout.onHoldStatus;
+			const onHold = hasStatus(p, layout.onHoldStatus);
 			rows.push({
 				project: p,
 				depth,

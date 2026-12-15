@@ -3,7 +3,7 @@ import type { Project } from '../data/types';
 
 export type ProjectChoice = Project | 'new';
 
-/** Fuzzy matches by name, active first when there is no query. */
+/** Fuzzy matches by name, best first. With no query, every project by name. */
 export function searchProjects(projects: Project[], query: string): Project[] {
 	if (!query.trim()) return [...projects].sort((a, b) => a.name.localeCompare(b.name));
 	const search = prepareFuzzySearch(query);
@@ -42,7 +42,7 @@ class ProjectPicker extends SuggestModal<ProjectChoice> {
 			return;
 		}
 		el.createSpan({ text: choice.name });
-		const detail = [choice.area, choice.status === this.onHoldStatus ? 'on hold' : null]
+		const detail = [choice.area, this.onHoldStatus !== '' && choice.status === this.onHoldStatus ? 'on hold' : null]
 			.filter(Boolean)
 			.join(' · ');
 		if (detail) el.createSpan({ cls: 'purist-suggest-detail', text: detail });

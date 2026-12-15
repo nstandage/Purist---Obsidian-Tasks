@@ -17,7 +17,7 @@ import {
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
-import { projectNameFrom, retitleLine } from '../data/taskLine';
+import { openLineOffset, projectNameFrom, retitleLine } from '../data/taskLine';
 import { revert, type FileChange } from '../data/transaction';
 import type { Project, TaskItem, TaskRef } from '../data/types';
 import { pickProject, confirmAction, promptForName } from './modals';
@@ -154,8 +154,16 @@ export class Actions {
 		if (!ok) return null;
 		// Where the edited task ended up: the first line that is still open.
 		const lines = text.split('\n');
-		const offset = Math.max(0, lines.findIndex((l) => /\[[ /]\]/.test(l)));
+		const offset = openLineOffset(lines, this.store.snapshot.config);
 		return { path: task.path, line: task.line + offset, raw: lines[offset] as string };
+	}
+
+	/** The title Tasks shows for the task now at `ref`, or null if it is not found. Reloads if the snapshot has not caught up. */
+	async titleAt(ref: TaskRef): Promise<string | null> {
+		const find = () =>
+			this.store.snapshot.tasks.find((t) => t.path === ref.path && t.line === ref.line && t.raw === ref.raw);
+		const known = find() ?? (await this.store.reload().then(find));
+		return known?.text ?? null;
 	}
 
 	/**

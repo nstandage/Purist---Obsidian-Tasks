@@ -408,3 +408,81 @@ describe('project dates', () => {
 		expect(parseDay(20261220)).toBeNull();
 	});
 });
+
+describe('grouping regressions', () => {
+	const car = project('Car');
+	const second = project('2nd job', { area: '2 Work' });
+	const group = (list: Parameters<typeof groupTasks>[0], by: Parameters<typeof groupTasks>[1], ...p: Project[]) =>
+		groupTasks(list, by, projects(...p), TODAY, '#task');
+
+	it('puts "No due date" after the dated groups, in date order', () => {
+		const sections = group(
+			[
+				task({ line: 1 }),
+				task({ line: 2, due: '2026-12-20' }),
+				task({ line: 3, due: '2026-12-01' }),
+			],
+			'dueDate',
+		);
+		expect(sections.map((s) => s.tasks.map((t) => t.line))).toEqual([[3], [2], [1]]);
+		expect(sections.at(-1)?.title).toBe('No due date');
+	});
+
+	it('puts "No project" and "No area" last even when a name starts with a digit', () => {
+		const list = [task({ line: 1 }), task({ line: 2, path: second.path }), task({ line: 3, path: car.path })];
+		expect(group(list, 'project', car, second).map((s) => s.title)).toEqual(['2nd job', 'Car', 'No project']);
+		expect(group(list, 'area', car, second).map((s) => s.title)).toEqual(['2 Work', 'Home', 'No area']);
+	});
+
+	it('still reads numbers in a name as numbers', () => {
+		const ten = project('Trip 10');
+		const nine = project('Trip 9');
+		const list = [task({ line: 1, path: ten.path }), task({ line: 2, path: nine.path })];
+		expect(group(list, 'project', ten, nine).map((s) => s.title)).toEqual(['Trip 9', 'Trip 10']);
+	});
+
+	it('lists a task once in a tag group when it has the tag twice', () => {
+		const sections = group([task({ line: 1, tags: ['#task', '#a', '#a'] })], 'tag');
+		expect(sections.map((s) => [s.title, s.tasks.length])).toEqual([['#a', 1]]);
+	});
+});
+
+describe('upcoming regressions', () => {
+	it('shows a task on its start day when its scheduled day has passed', () => {
+		const sections = upcomingSections(
+			[task({ line: 1, scheduled: '2026-12-01', start: '2026-12-15' })],
+			TODAY,
+			layout,
+			true,
+		);
+		expect(sections.map((s) => [s.key, s.tasks.length]).filter(([, n]) => n)).toEqual([['2026-12-15', 1]]);
+	});
+
+	it('prefers the scheduled day when both are ahead', () => {
+		const sections = upcomingSections(
+			[task({ line: 1, scheduled: '2026-12-15', start: '2026-12-12' })],
+			TODAY,
+			layout,
+			true,
+		);
+		expect(sections.map((s) => [s.key, s.tasks.length]).filter(([, n]) => n)).toEqual([['2026-12-15', 1]]);
+	});
+});
+
+describe('a blank on-hold status', () => {
+	const blank = { ...layout, onHoldStatus: '' };
+	const bare = project('Bare', { status: '', due: '2026-12-20' });
+	const active = project('Active', { due: '2026-12-20' });
+
+	it('does not list notes without a status, or flag them as on hold', () => {
+		expect(isLive(bare, blank)).toBe(false);
+		const rows = projectList(projects(bare, active), [], blank, TODAY).flatMap((g) => g.rows);
+		expect(rows.map((r) => [r.project.name, r.onHold])).toEqual([['Active', false]]);
+	});
+
+	it('still counts an active project as due', () => {
+		const sections = upcomingSections([], TODAY, blank, false, [bare, active]);
+		const due = sections.flatMap((s) => s.projects ?? []);
+		expect(due.map((p) => p.name)).toEqual(['Active']);
+	});
+});

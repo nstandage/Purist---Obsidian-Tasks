@@ -2,11 +2,20 @@
 // the global filter, and turning a description into a note name.
 
 import { parseCheckbox } from './lines';
-import type { Day, StatusType, TasksConfig } from './types';
+import { isOpen, type Day, type StatusType, type TasksConfig } from './types';
 
 export function statusTypeOf(line: string, config: TasksConfig): StatusType | null {
 	const box = parseCheckbox(line);
 	return box ? (config.statuses[box.symbol] ?? 'TODO') : null;
+}
+
+/** Index of the first open task line in `lines` (a recurring task comes back as two lines, in either order), or 0. */
+export function openLineOffset(lines: string[], config: TasksConfig): number {
+	const at = lines.findIndex((l) => {
+		const type = statusTypeOf(l, config);
+		return type !== null && isOpen(type);
+	});
+	return Math.max(0, at);
 }
 
 function symbolFor(type: StatusType, preferred: string, config: TasksConfig): string {
@@ -30,16 +39,10 @@ export function cancelLine(raw: string, config: TasksConfig, today: Day): string
 	return `${box.lead}[${symbol}]${body}${blockLink.trimEnd()}`;
 }
 
-function containsFilter(text: string, filter: string): boolean {
-	if (!filter.startsWith('#')) return text.includes(filter);
-	const escaped = filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	return new RegExp(`(^|\\s)${escaped}(?=$|\\s)`).test(text);
-}
-
-/** True for a checkbox line that Tasks treats as a task. */
+/** True for a checkbox line that Tasks treats as a task: its text includes the global filter anywhere. */
 export function isTaskLine(line: string, config: TasksConfig): boolean {
 	const box = parseCheckbox(line);
-	return !!box && (config.globalFilter === '' || containsFilter(box.rest, config.globalFilter));
+	return !!box && (config.globalFilter === '' || box.rest.includes(config.globalFilter));
 }
 
 export function ensureGlobalFilter(line: string, config: TasksConfig): string {
@@ -48,13 +51,12 @@ export function ensureGlobalFilter(line: string, config: TasksConfig): string {
 	return `${box.lead}[${box.symbol}] ${config.globalFilter} ${box.rest.trimStart()}`.trimEnd();
 }
 
+/** The text without the global filter, which Tasks removes as a whole word. */
 export function removeGlobalFilter(text: string, filter: string): string {
 	if (!filter) return text.trim();
 	const escaped = filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const pattern = filter.startsWith('#')
-		? new RegExp(`(^|\\s)${escaped}(?=$|\\s)`, 'g')
-		: new RegExp(escaped, 'g');
-	return text.replace(pattern, '$1').replace(/ {2,}/g, ' ').trim();
+	const pattern = new RegExp(`(^|\\s)${escaped}(?=$|\\s)`, 'g');
+	return text.replace(pattern, (_, before: string) => before).replace(/ {2,}/g, ' ').trim();
 }
 
 /**
@@ -70,7 +72,9 @@ export function retitleLine(raw: string, oldText: string, newText: string, confi
 	if (!box || !words.length || !title) return null;
 	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 	const filter = config.globalFilter ? `(?:${escape(config.globalFilter)}[ \\t]+)?` : '';
-	const pattern = new RegExp(words.map(escape).join(`[ \\t]+${filter}`));
+	// The title starts after whitespace and does not run on into a longer word, so
+	// `Pay` is not found inside `Paypal` and `task` is not found inside `#task`.
+	const pattern = new RegExp(`(?<=^|\\s)${words.map(escape).join(`[ \\t]+${filter}`)}(?![\\p{L}\\p{N}_])`, 'u');
 	const start = raw.length - box.rest.length;
 	const found = pattern.exec(raw.slice(start));
 	if (!found) return null;

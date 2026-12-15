@@ -15,7 +15,8 @@ export class ProcessState {
 	snapshot: Snapshot = $state.raw() as Snapshot;
 	skipped: Skipped = $state.raw(new Map());
 	query = $state('');
-	highlighted = $state(0);
+	/** The row the user moved to. It can point past the end after the list shrinks; `highlighted` is the usable index. */
+	private cursor = $state(0);
 	busy = $state(false);
 	private draft: { id: string; value: string } | null = $state.raw(null);
 
@@ -37,6 +38,14 @@ export class ProcessState {
 		}
 		return this.actions.canCreateProjects ? [...found, 'new' as const] : found;
 	});
+
+	get highlighted(): number {
+		return Math.min(this.cursor, Math.max(0, this.choices.length - 1));
+	}
+
+	set highlighted(index: number) {
+		this.cursor = index;
+	}
 
 	/** The title in the text box: what the user typed for this task, else its own. */
 	get title(): string {
@@ -74,18 +83,18 @@ export class ProcessState {
 
 	type(query: string): void {
 		this.query = query;
-		this.highlighted = 0;
+		this.cursor = 0;
 	}
 
 	highlight(delta: number): void {
 		const last = this.choices.length - 1;
-		this.highlighted = Math.max(0, Math.min(last, this.highlighted + delta));
+		this.cursor = Math.max(0, Math.min(last, this.highlighted + delta));
 	}
 
 	private next(): void {
 		this.draft = null;
 		this.query = '';
-		this.highlighted = 0;
+		this.cursor = 0;
 	}
 
 	private async guarded(work: () => Promise<boolean>): Promise<void> {
@@ -133,9 +142,11 @@ export class ProcessState {
 				// Not guarded while the modal is open: Esc there never answers.
 				const edited = await this.actions.edit(current);
 				if (!edited) return;
+				// The project is named from the title as edited, not as typed before.
+				const text = choice === 'new' ? ((await this.actions.titleAt(edited)) ?? current.text) : current.text;
 				return this.guarded(() =>
 					choice === 'new'
-						? this.actions.taskToProject({ ...current, ...edited })
+						? this.actions.taskToProject({ ...current, ...edited, text })
 						: this.actions.moveTo([edited], choice.path),
 				);
 			}

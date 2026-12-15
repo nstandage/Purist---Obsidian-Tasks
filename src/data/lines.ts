@@ -7,7 +7,10 @@ export interface Doc {
 }
 
 export function splitDoc(content: string): Doc {
-	const eol = content.includes('\r\n') ? '\r\n' : '\n';
+	// The majority wins, so one stray CRLF does not turn a whole LF file into CRLF.
+	const crlf = content.split('\r\n').length - 1;
+	const lf = content.split('\n').length - 1 - crlf;
+	const eol = crlf > lf ? '\r\n' : '\n';
 	return { lines: content.split(/\r?\n/), eol };
 }
 

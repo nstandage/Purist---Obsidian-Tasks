@@ -7,6 +7,7 @@ import { isProjectNote } from '../data/selectors';
 import { removeGlobalFilter } from '../data/taskLine';
 import { childrenOf } from '../data/children';
 import { splitDoc } from '../data/lines';
+import { linkName, scalar } from '../data/properties';
 import { DEFAULT_TASKS_CONFIG, isOpen, type Day, type Project, type TaskItem, type TasksConfig } from '../data/types';
 import { loadTasksConfig, tasksStatus, type TasksApiTask } from './tasksPlugin';
 
@@ -26,18 +27,6 @@ export type QueryResult = { tasks: TaskItem[]; error: null } | { tasks: []; erro
 function day(date: TasksApiTask['due']): Day | null {
 	const m = date?.moment;
 	return m && m.isValid() ? m.format('YYYY-MM-DD') : null;
-}
-
-/** "[[Folder/Note|Alias]]" -> "Alias", plain text unchanged. */
-function linkName(value: string): string {
-	const m = /^\s*\[\[([^\]|]*)(?:\|([^\]]*))?\]\]\s*$/.exec(value);
-	if (!m) return value.trim();
-	return (m[2] ?? (m[1] as string).split('/').pop() ?? '').trim();
-}
-
-function scalar(value: unknown): string {
-	const single = Array.isArray(value) ? value[0] : value;
-	return typeof single === 'string' ? single.trim() : '';
 }
 
 export class TaskStore {
