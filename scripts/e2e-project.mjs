@@ -42,22 +42,35 @@ if (!settingOn) {
 	check('no note was created and nothing changed', JSON.stringify(before) === JSON.stringify(after));
 	check('no template prompt appeared', await run(`return document.querySelector('.prompt, .modal-container .suggester-container, .modal-container') === null`));
 } else {
-	const name = `ZZ API Project ${randomUUID().slice(0, 4)}`;
-	// Use an area your live projects already use (the template wraps it in [[ ]]).
+	// Names that stress the path Purist expects against the path the template sees (tp.file.path).
+	const suffix = randomUUID().slice(0, 4);
+	const names = [`ZZ API Project ${suffix}`, `ZZ v1.2.3 plan ${suffix}`, `ZZ guitar 🎸 night ${suffix}`, `ZZ what now ${suffix}?`, `ZZ ends with dot ${suffix}..`, `ZZ  double  space ${suffix}`];
 	const area = snap.projectOptions.areas[0];
 	if (!area) throw new Error('The test vault needs a live project with an area');
-	const r = await write('/v1/tasks/to-project', { ref: target.ref, name, status: 'active', area });
-	check('the project is created', r.status === 200 && r.json.projectPath === `4. Projects/${name}.md`, JSON.stringify(r.json));
-	check('no pop-up appeared', await run(`return document.querySelector('.modal-container') === null`));
-	const note = await run(`return await app.vault.adapter.read(${JSON.stringify(`4. Projects/${name}.md`)})`);
-	check('the template used the answers', /status: active/.test(note) && note.includes(area), note.slice(0, 200));
-	check('the task moved into the note', note.includes(target.ref.raw));
-	const u = await write(`/v1/changes/${r.json.changeId}/undo`);
-	check('undo puts the task back and says the note stays', u.status === 200 && /note/.test(u.json.message ?? ''), JSON.stringify(u.json));
-	await run(`const f = app.vault.getAbstractFileByPath(${JSON.stringify(`4. Projects/${name}.md`)}); if (f) await app.vault.delete(f);`);
-	await new Promise((r) => setTimeout(r, 500));
+	const tasks = plain.slice(-names.length);
+	if (tasks.length < names.length) throw new Error(`Need ${names.length} plain Inbox tasks`);
+	const made = [];
+	for (const [i, name] of names.entries()) {
+		const t = tasks[i];
+		const r = await write('/v1/tasks/to-project', { ref: t.ref, name, status: 'ongoing', area });
+		const ok = r.status === 200 && typeof r.json.projectPath === 'string';
+		check(`"${name}" creates a project`, ok, JSON.stringify(r.json));
+		if (!ok) continue;
+		made.push({ path: r.json.projectPath, id: r.json.changeId });
+		const note = await run(`return await app.vault.adapter.read(${JSON.stringify(r.json.projectPath)})`);
+		check(`  the template used the answers, with no prompt`, /status: ongoing/.test(note) && note.includes(`[[${area}]]`) && !note.includes('<%'), note.slice(0, 160));
+		check(`  the task's own line left the Inbox`, !(await run(`return (await app.vault.adapter.read('6. Lists/Inbox.md')).includes(${JSON.stringify(t.ref.raw)})`)));
+		check(`  no pop-up appeared`, await run(`return document.querySelector('.modal-container') === null`));
+	}
+	// Undo newest first; the task goes back and the notes stay.
+	for (const m of made.reverse()) {
+		const u = await write(`/v1/changes/${m.id}/undo`);
+		check(`undo of ${m.path.split('/')[1]} says the note stays`, u.status === 200 && /note/.test(u.json.message ?? ''), JSON.stringify(u.json));
+	}
+	for (const m of made) await run(`const f = app.vault.getAbstractFileByPath(${JSON.stringify(m.path)}); if (f) await app.vault.delete(f);`);
+	await new Promise((r) => setTimeout(r, 600));
 	const after = await vaultState();
-	check('the vault is as it was (after removing the new note)', JSON.stringify(before) === JSON.stringify(after));
+	check('the vault is as it was (after removing the new notes)', JSON.stringify(before) === JSON.stringify(after));
 }
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

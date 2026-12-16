@@ -98,5 +98,7 @@ export function projectNameFrom(text: string): string {
 		.trim()
 		.replace(/^\.+/, '')
 		.slice(0, 120)
-		.trim();
+		// Obsidian drops trailing dots and spaces from a file name, so the note path (which the project
+		// template is asked about) must not have them either.
+		.replace(/[. ]+$/, '');
 }

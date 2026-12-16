@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ensureGlobalFilter, isTaskLine, openLineOffset, removeGlobalFilter, retitleLine } from '../src/data/taskLine';
+import { ensureGlobalFilter, isTaskLine, openLineOffset, projectNameFrom, removeGlobalFilter, retitleLine } from '../src/data/taskLine';
 import { DEFAULT_TASKS_CONFIG } from '../src/data/types';
 import { config } from './fakes';
 
@@ -92,5 +92,16 @@ describe('openLineOffset', () => {
 	it('falls back to 0 when nothing is open', () => {
 		expect(openLineOffset(['- [x] #task done'], config)).toBe(0);
 		expect(openLineOffset(['- [-] #task dropped'], config)).toBe(0);
+	});
+});
+
+describe('projectNameFrom and file names', () => {
+	it('drops trailing dots and spaces, as Obsidian does, so the note path can be predicted', () => {
+		expect(projectNameFrom('Plan the trip.')).toBe('Plan the trip');
+		expect(projectNameFrom('Plan the trip...  ')).toBe('Plan the trip');
+		expect(projectNameFrom('v1.2.3 plan')).toBe('v1.2.3 plan');
+		expect(projectNameFrom('Guitar 🎸 night')).toBe('Guitar 🎸 night');
+		expect(projectNameFrom('What now?')).toBe('What now');
+		expect(projectNameFrom('...')).toBe('');
 	});
 });
