@@ -33,9 +33,12 @@ async function ready() {
 		try {
 			const cdp = await connect();
 			const base = await cdp.evaluate(`app.vault.adapter.basePath`);
-			if (base.endsWith('/test-vault') && (await cdp.evaluate(`!!app.plugins.plugins.purist && !!app.plugins.plugins.purist.bridge`))) return cdp;
+			if (!base.endsWith('/test-vault')) throw new Error(`Refusing to run against ${base}`);
+			if ((await cdp.evaluate(`!!app.plugins.plugins.purist && !!app.plugins.plugins.purist.bridge`))) return cdp;
 			cdp.close?.();
-		} catch { /* not up yet */ }
+		} catch (error) {
+			if (String(error.message).startsWith('Refusing')) throw error;
+		}
 		await sleep(500);
 	}
 	throw new Error('Obsidian did not come back');
