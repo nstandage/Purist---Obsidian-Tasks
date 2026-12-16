@@ -3,10 +3,16 @@
 
 import type { App } from 'obsidian';
 import { ApiError } from '../data/apiTypes';
+import { ChangeHistory } from '../data/changeHistory';
+import type { WriteQueue } from '../data/writeQueue';
+import { ApiWriter } from '../state/apiWrites';
+import { ObsidianVault } from './vaultPort';
 import { buildSnapshot } from '../state/apiSnapshot';
 import type { PuristSettings } from '../data/settings';
 import type { TaskStore } from './store';
 import { pluginById, TASKS_ID, tasksStatus } from './tasksPlugin';
+
+type Handler = (params: unknown, device: string) => Promise<unknown> | unknown;
 
 function localToday(): string {
 	const d = new Date();
@@ -15,21 +21,56 @@ function localToday(): string {
 }
 
 export class PuristApi {
+	/** The last 50 changes made through the API. Separate from the UI's one undo step. */
+	readonly history = new ChangeHistory();
+	private readonly writer: ApiWriter;
+	private readonly handlers: Record<string, Handler>;
+
 	constructor(
 		private readonly app: App,
 		private readonly store: TaskStore,
 		private readonly settings: () => PuristSettings,
 		private readonly version: string,
-	) {}
+		queue: WriteQueue,
+	) {
+		this.writer = new ApiWriter({
+			vault: new ObsidianVault(app),
+			queue,
+			history: this.history,
+			fresh: async () => {
+				const snap = await store.readFresh();
+				return { tasks: snap.tasks, projects: snap.projects, config: snap.config };
+			},
+			settle: (paths) => store.settle(paths),
+			toggle: () => {
+				const status = tasksStatus(app);
+				if (!status.ok) throw new ApiError('obsidian_unavailable', status.problem);
+				return (line, path) => status.api.executeToggleTaskDoneCommand(line, path);
+			},
+			settings,
+			today: localToday,
+		});
+		this.handlers = {
+			status: () => this.status(),
+			snapshot: () => this.snapshot(),
+			'changes.list': () => this.writer.changes(),
+			'tasks.complete': (p, d) => this.writer.complete(p, d),
+			'tasks.cancel': (p, d) => this.writer.cancel(p, d),
+			'tasks.move': (p, d) => this.writer.move(p, d),
+			'tasks.delete': (p, d) => this.writer.delete(p, d),
+			'changes.undo': (p) => this.writer.undo(p),
+		};
+	}
 
-	call(method: string, _params: unknown): Promise<unknown> | unknown {
-		switch (method) {
-			case 'status':
-				return this.status();
-			case 'snapshot':
-				return this.snapshot();
-		}
-		throw new ApiError('internal', `Unknown method ${method}.`);
+	/** Whether this version of Purist has the method. */
+	has(method: string): boolean {
+		return method in this.handlers;
+	}
+
+	async call(method: string, params: unknown, device = ''): Promise<unknown> {
+		const handler = this.handlers[method];
+		if (!handler) throw new ApiError('internal', `The method ${method} is not available in this version of Purist.`);
+		return handler(params, device);
 	}
 
 	status(): unknown {

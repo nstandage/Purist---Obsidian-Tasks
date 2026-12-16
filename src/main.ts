@@ -4,6 +4,7 @@ import { loadSettings, type PuristSettings } from './data/settings';
 import { isTaskLine, removeGlobalFilter } from './data/taskLine';
 import { parseCheckbox } from './data/lines';
 import { Actions } from './obsidian/actions';
+import { WriteQueue } from './data/writeQueue';
 import { PuristApi } from './obsidian/api';
 import { Bridge } from './obsidian/bridge';
 import { ProcessInboxModal } from './obsidian/processModal';
@@ -24,8 +25,9 @@ export default class PuristPlugin extends Plugin {
 	override async onload(): Promise<void> {
 		this.settings = loadSettings(await this.loadData());
 		this.store = new TaskStore(this.app, () => this.settings);
-		this.actions = new Actions(this.app, this.store, () => this.settings);
-		this.api = new PuristApi(this.app, this.store, () => this.settings, this.manifest.version);
+		const queue = new WriteQueue();
+		this.actions = new Actions(this.app, this.store, () => this.settings, queue);
+		this.api = new PuristApi(this.app, this.store, () => this.settings, this.manifest.version, queue);
 		if (Platform.isDesktopApp) this.bridge = new Bridge(this.app, () => this.api);
 		this.actions.reveal = () => {
 			const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];

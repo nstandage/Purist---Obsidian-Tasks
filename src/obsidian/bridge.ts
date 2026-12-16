@@ -107,10 +107,7 @@ export class Bridge {
 			if (!validId(asked)) throw new ApiError('bad_request', 'requests.state needs a valid id.');
 			return { ...this.log.state(asked), instance: this.instance };
 		}
-		if (!READ_METHODS.has(request.method)) {
-			throw new ApiError('internal', `The method ${request.method} is not available in this version of Purist.`);
-		}
-		return this.api().call(request.method, request.params);
+		return this.api().call(request.method, request.params, request.device);
 	}
 
 	private realVaultPath(): string {

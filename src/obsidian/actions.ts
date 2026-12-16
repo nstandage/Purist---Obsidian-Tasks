@@ -17,6 +17,7 @@ import {
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
+import { WriteQueue } from '../data/writeQueue';
 import { openLineOffset, projectNameFrom, retitleLine } from '../data/taskLine';
 import { revert, type FileChange } from '../data/transaction';
 import type { Project, TaskItem, TaskRef } from '../data/types';
@@ -32,7 +33,6 @@ export type ProjectField = 'status' | 'sequential' | 'start' | 'due';
 export class Actions {
 	private readonly vault: ObsidianVault;
 	private lastChange: { label: string; changes: FileChange[] } | null = null;
-	private queue: Promise<unknown> = Promise.resolve();
 	private listeners = new Set<(undoLabel: string | null) => void>();
 	/** Called when something else took the Purist tab's place. */
 	reveal: () => void = () => {};
@@ -41,6 +41,8 @@ export class Actions {
 		private readonly app: App,
 		private readonly store: TaskStore,
 		private readonly settings: () => PuristSettings,
+		/** Shared with the API, so a write from either can never overlap one from the other. */
+		private readonly queue: WriteQueue = new WriteQueue(),
 	) {
 		this.vault = new ObsidianVault(app);
 	}
@@ -83,9 +85,7 @@ export class Actions {
 				return false;
 			}
 		};
-		const next = this.queue.then(run, run);
-		this.queue = next;
-		return next;
+		return this.queue.run(run);
 	}
 
 	private count(label: string, tasks: TaskRef[]): string {
@@ -320,9 +320,7 @@ export class Actions {
 				return false;
 			}
 		};
-		const next = this.queue.then(run, run);
-		this.queue = next;
-		return next;
+		return this.queue.run(run);
 	}
 
 	/** Opens the task's note at its line, reusing a tab that already shows it. */
