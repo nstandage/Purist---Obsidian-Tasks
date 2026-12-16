@@ -9,6 +9,7 @@ import { childrenOf } from '../data/children';
 import { splitDoc } from '../data/lines';
 import { linkName, scalar } from '../data/properties';
 import { DEFAULT_TASKS_CONFIG, isOpen, type Day, type Project, type TaskItem, type TasksConfig } from '../data/types';
+import { ApiError } from '../data/apiTypes';
 import { loadTasksConfig, tasksStatus, type TasksApiTask } from './tasksPlugin';
 
 export interface Snapshot {
@@ -28,6 +29,10 @@ function day(date: TasksApiTask['due']): Day | null {
 	const m = date?.moment;
 	return m && m.isValid() ? m.format('YYYY-MM-DD') : null;
 }
+
+/** How long after the newest file change Tasks is given to re-read it. */
+const QUIET_MS = 400;
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 export class TaskStore {
 	snapshot: Snapshot = {
@@ -256,6 +261,63 @@ export class TaskStore {
 		} catch (error) {
 			return { tasks: [], error: error instanceof Error ? error.message : String(error) };
 		}
+	}
+
+	/**
+	 * A snapshot that is safe to build an answer from, with or without a Purist tab
+	 * open: Tasks' settings are loaded, Tasks has finished indexing (an empty vault
+	 * counts as finished, once Tasks says so), recent edits have been picked up, and
+	 * the lines nested under tasks have been read. Throws `obsidian_unavailable`
+	 * if that doesn't happen within `timeoutMs`.
+	 */
+	async readFresh(timeoutMs = 10_000): Promise<Snapshot> {
+		const end = Date.now() + timeoutMs;
+		const late = (what: string) => new ApiError('obsidian_unavailable', `${what} Try again shortly.`);
+		const status = tasksStatus(this.app);
+		if (!status.ok) throw new ApiError('obsidian_unavailable', status.problem);
+
+		this.snapshot = { ...this.snapshot, config: await loadTasksConfig(this.app) };
+
+		// Ask Tasks for its state, and wait until it says its cache is warm.
+		this.cacheState = '';
+		for (;;) {
+			this.app.workspace.trigger('obsidian-tasks-plugin:request-cache-update', (data: { state?: unknown }) => {
+				this.cacheState = String(data?.state ?? '');
+			});
+			if (this.cacheState === 'Warm') break;
+			if (Date.now() > end) throw late('Tasks is still reading the vault.');
+			await sleep(50);
+		}
+
+		// Let Tasks catch up with an edit made a moment ago.
+		let newest = 0;
+		for (const file of this.app.vault.getMarkdownFiles()) newest = Math.max(newest, file.stat.mtime);
+		const wait = Math.min(newest + QUIET_MS - Date.now(), 2000);
+		if (wait > 0) await sleep(wait);
+
+		for (;;) {
+			this.refresh();
+			const unread = this.unreadPaths();
+			if (unread.length === 0 && this.reading.size === 0 && !this.snapshot.problem) break;
+			if (this.snapshot.problem) throw new ApiError('obsidian_unavailable', this.snapshot.problem);
+			if (Date.now() > end) throw late('The vault is still being read.');
+			if (unread.length) await this.readNotes(unread);
+			else await sleep(50);
+		}
+		return this.snapshot;
+	}
+
+	/** Notes with open tasks whose lines have not been read (or have changed since). */
+	private unreadPaths(): string[] {
+		const paths = new Set(this.snapshot.tasks.map((t) => t.path));
+		const out: string[] = [];
+		for (const path of paths) {
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (!(file instanceof TFile)) continue;
+			const cached = this.noteLines.get(path);
+			if (!cached || cached.mtime !== file.stat.mtime) out.push(path);
+		}
+		return out;
 	}
 
 	/**

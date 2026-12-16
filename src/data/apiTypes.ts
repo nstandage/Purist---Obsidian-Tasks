@@ -10,7 +10,6 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'changes.list',
 	'perspectives.preview',
 	'requests.state',
-	'probe.big',
 ]);
 
 export type ApiErrorCode =
