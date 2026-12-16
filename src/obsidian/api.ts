@@ -49,6 +49,9 @@ export class PuristApi {
 
 	/** Milestone 0: the Inbox view only. Replaced by the full snapshot in milestone 1. */
 	async snapshot(): Promise<unknown> {
+		// With no Purist tab open nothing else refreshes the store, so read afresh.
+		// (Milestone 1's readFresh also waits for nested lines.)
+		this.store.refresh();
 		await this.ready();
 		const snap = this.store.snapshot;
 		const content = buildContent({

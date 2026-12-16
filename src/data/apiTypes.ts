@@ -124,9 +124,14 @@ function fail(code: ApiErrorCode, message: string): { ok: false; error: ApiError
 	return { ok: false, error: new ApiError(code, message) };
 }
 
-/** The last N request outcomes, so Go can ask what became of a request it lost track of. */
+/**
+ * The last N write outcomes, so Go can ask what became of a request it lost track of.
+ * Once any ID has been forgotten, an unknown ID is answered `unknown`, never `never_ran`:
+ * it might be one of the forgotten ones, and Go must not run it again.
+ */
 export class RequestLog {
 	private readonly entries = new Map<string, { state: 'running' | 'finished'; response?: BridgeResponse }>();
+	private evicted = false;
 	constructor(private readonly limit = 1000) {}
 
 	has(id: string): boolean {
@@ -138,6 +143,7 @@ export class RequestLog {
 		while (this.entries.size > this.limit) {
 			const oldest = this.entries.keys().next().value as string;
 			this.entries.delete(oldest);
+			this.evicted = true;
 		}
 	}
 
@@ -145,8 +151,23 @@ export class RequestLog {
 		if (this.entries.has(id)) this.entries.set(id, { state: 'finished', response });
 	}
 
-	/** `running`, `finished` (with the stored response) or `never_ran`. */
-	state(id: string): { state: 'running' | 'finished' | 'never_ran'; response?: BridgeResponse } {
-		return this.entries.get(id) ?? { state: 'never_ran' };
+	/** `running`, `finished` (with the stored response), `never_ran`, or `unknown` once IDs have been forgotten. */
+	state(id: string): { state: 'running' | 'finished' | 'never_ran' | 'unknown'; response?: BridgeResponse } {
+		return this.entries.get(id) ?? { state: this.evicted ? 'unknown' : 'never_ran' };
+	}
+}
+
+/** Remembers recently used request IDs so none runs twice, without keeping their results. */
+export class SeenIds {
+	private readonly ids = new Set<string>();
+	constructor(private readonly limit = 20_000) {}
+
+	has(id: string): boolean {
+		return this.ids.has(id);
+	}
+
+	add(id: string): void {
+		this.ids.add(id);
+		if (this.ids.size > this.limit) this.ids.delete(this.ids.values().next().value as string);
 	}
 }

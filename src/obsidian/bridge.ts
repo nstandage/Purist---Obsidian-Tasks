@@ -11,6 +11,7 @@ import {
 	PROTOCOL,
 	READ_METHODS,
 	RequestLog,
+	SeenIds,
 	validId,
 	type BridgeRequest,
 	type BridgeResponse,
@@ -35,7 +36,9 @@ function nodeFs(): NodeFs {
 export class Bridge {
 	/** Changes every time Purist loads, so Go can tell when Obsidian restarted. */
 	readonly instance = crypto.randomUUID();
+	/** Only writes: reads are not worth remembering and would push writes out. */
 	private readonly log = new RequestLog(1000);
+	private readonly seen = new SeenIds();
 	private vaultPath: string | null = null;
 
 	constructor(
@@ -67,6 +70,7 @@ export class Bridge {
 			this.log.finish(id, full);
 			write('response', full);
 		};
+		const method = (raw: unknown): string => String((raw as { method?: unknown } | null)?.method ?? '');
 
 		let raw: unknown;
 		try {
@@ -77,16 +81,18 @@ export class Bridge {
 		const checked = checkRequest(raw, {
 			vaultPath: this.realVaultPath(),
 			now: Date.now(),
-			seen: (seen) => this.log.has(seen),
+			seen: (id) => this.seen.has(id),
 		});
 		if (!checked.ok) {
 			// Refused before starting: answer without a started file.
-			if (!this.log.has(id)) this.log.start(id);
+			if (!READ_METHODS.has(method(raw)) && !this.log.has(id)) this.log.start(id);
+			this.seen.add(id);
 			respond({ ok: false, error: checked.error.body() });
 			return;
 		}
 		const request = checked.request;
-		this.log.start(id);
+		this.seen.add(id);
+		if (!READ_METHODS.has(request.method)) this.log.start(id);
 		write('started', { protocol: PROTOCOL, id, instance: this.instance });
 		try {
 			respond({ ok: true, result: await this.dispatch(request) });

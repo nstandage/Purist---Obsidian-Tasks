@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkRequest, RequestLog, validId, type BridgeRequest } from '../src/data/apiTypes';
+import { checkRequest, RequestLog, SeenIds, validId, type BridgeRequest } from '../src/data/apiTypes';
 
 const NOW = Date.parse('2026-12-15T18:40:00.000Z');
 const ID = '0f3c9a1be2d44c67a8f05b6d7e8f9012';
@@ -67,6 +67,22 @@ describe('RequestLog', () => {
 		for (const id of ['a', 'b', 'c']) log.start(id);
 		expect(log.has('a')).toBe(false);
 		expect(log.has('c')).toBe(true);
+	});
+	it('never answers never_ran once any id has been forgotten', () => {
+		const log = new RequestLog(2);
+		expect(log.state('x').state).toBe('never_ran');
+		for (const id of ['a', 'b', 'c']) log.start(id);
+		expect(log.state('a').state).toBe('unknown'); // forgotten
+		expect(log.state('zzz').state).toBe('unknown'); // could be any forgotten one
+		expect(log.state('c').state).toBe('running');
+	});
+	it('SeenIds remembers a bounded number', () => {
+		const seen = new SeenIds(2);
+		seen.add('a');
+		seen.add('b');
+		seen.add('c');
+		expect(seen.has('a')).toBe(false);
+		expect(seen.has('c')).toBe(true);
 	});
 	it('validId', () => {
 		expect(validId(ID)).toBe(true);
