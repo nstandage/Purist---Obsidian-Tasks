@@ -1,9 +1,11 @@
-import { MarkdownView, Notice, Plugin, type Editor, type TFile } from 'obsidian';
+import { MarkdownView, Notice, Platform, Plugin, type Editor, type TFile } from 'obsidian';
 import { renameFavoriteProject } from './data/favorites';
 import { loadSettings, type PuristSettings } from './data/settings';
 import { isTaskLine, removeGlobalFilter } from './data/taskLine';
 import { parseCheckbox } from './data/lines';
 import { Actions } from './obsidian/actions';
+import { PuristApi } from './obsidian/api';
+import { Bridge } from './obsidian/bridge';
 import { ProcessInboxModal } from './obsidian/processModal';
 import { PuristSettingTab } from './obsidian/settingsTab';
 import { TaskStore } from './obsidian/store';
@@ -14,11 +16,17 @@ export default class PuristPlugin extends Plugin {
 	declare settings: PuristSettings;
 	store!: TaskStore;
 	actions!: Actions;
+	/** The UI-free API. Useful without the server. */
+	api!: PuristApi;
+	/** The file exchange with the Go server. Desktop only; undefined on iPhone and iPad. */
+	bridge?: Bridge;
 
 	override async onload(): Promise<void> {
 		this.settings = loadSettings(await this.loadData());
 		this.store = new TaskStore(this.app, () => this.settings);
 		this.actions = new Actions(this.app, this.store, () => this.settings);
+		this.api = new PuristApi(this.app, this.store, () => this.settings, this.manifest.version);
+		if (Platform.isDesktopApp) this.bridge = new Bridge(this.app, () => this.api);
 		this.actions.reveal = () => {
 			const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
 			if (leaf) void this.app.workspace.revealLeaf(leaf);
