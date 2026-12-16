@@ -40,20 +40,8 @@ export function copyCounts(tasks: TaskItem[]): (task: TaskItem) => { fileCopies:
 	return (t) => ({ fileCopies: inFile.get(`${t.path}\n${t.raw}`) ?? 1, vaultCopies: inVault.get(t.raw) ?? 1 });
 }
 
-/** A short hash of a perspective's contents, sent back as If-Match. (cyrb53) */
-export function perspectiveRevision(p: Perspective): string {
-	const text = JSON.stringify([p.name, p.icon, p.query, p.groupBy, p.onlyAvailable]);
-	let h1 = 0xdeadbeef;
-	let h2 = 0x41c6ce57;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text.charCodeAt(i);
-		h1 = Math.imul(h1 ^ ch, 2654435761);
-		h2 = Math.imul(h2 ^ ch, 1597334677);
-	}
-	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
-}
+import { revisionOf, withRevision } from '../data/perspectives';
+export const perspectiveRevision = revisionOf;
 
 export function taskJson(t: TaskItem, counts: ReturnType<typeof copyCounts>): Record<string, unknown> {
 	return {
@@ -147,7 +135,7 @@ export function buildSnapshot(input: SnapshotInput): Record<string, unknown> {
 			projects: projectViews,
 			tags: tagViews,
 		},
-		perspectives: settings.perspectives.map((p) => ({ ...p, revision: perspectiveRevision(p) })),
+		perspectives: settings.perspectives.map(withRevision),
 		favorites: resolveFavorites(settings.favorites, {
 			projects,
 			perspectives: settings.perspectives,

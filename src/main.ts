@@ -27,7 +27,7 @@ export default class PuristPlugin extends Plugin {
 		this.store = new TaskStore(this.app, () => this.settings);
 		const queue = new WriteQueue();
 		this.actions = new Actions(this.app, this.store, () => this.settings, queue);
-		this.api = new PuristApi(this.app, this.store, () => this.settings, this.manifest.version, queue);
+		this.api = new PuristApi(this.app, this.store, () => this.settings, this.manifest.version, queue, () => this.saveSettings());
 		if (Platform.isDesktopApp) this.bridge = new Bridge(this.app, () => this.api);
 		this.actions.reveal = () => {
 			const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];

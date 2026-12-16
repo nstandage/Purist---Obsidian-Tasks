@@ -1,4 +1,5 @@
 import { Modal, Setting, type App } from 'obsidian';
+import { removePerspective, savePerspective } from '../data/perspectives';
 import { GROUP_BY_OPTIONS } from '../data/settings';
 import type { GroupBy, Perspective } from '../data/types';
 import type PuristPlugin from '../main';
@@ -91,7 +92,9 @@ export class PerspectiveModal extends Modal {
 			buttons.addButton((b) => {
 				b.setButtonText('Delete').onClick(async () => {
 					if (!(await confirmAction(this.app, 'Delete perspective', `Delete “${draft.name}”?`, 'Delete'))) return;
-					this.plugin.settings.perspectives = this.plugin.settings.perspectives.filter((p) => p.id !== draft.id);
+					const next = removePerspective(this.plugin.settings.perspectives, this.plugin.settings.favorites, draft.id);
+					this.plugin.settings.perspectives = next.perspectives;
+					this.plugin.settings.favorites = next.favorites;
 					await this.plugin.saveSettings();
 					this.changed = true;
 					this.close();
@@ -107,10 +110,7 @@ export class PerspectiveModal extends Modal {
 					.setCta()
 					.onClick(async () => {
 						draft.name = draft.name.trim() || 'Untitled';
-						const list = this.plugin.settings.perspectives;
-						const at = list.findIndex((p) => p.id === draft.id);
-						if (at < 0) list.push({ ...draft });
-						else list[at] = { ...draft };
+						this.plugin.settings.perspectives = savePerspective(this.plugin.settings.perspectives, draft);
 						await this.plugin.saveSettings();
 						this.result = draft.id;
 						this.changed = true;

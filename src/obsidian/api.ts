@@ -5,6 +5,7 @@ import type { App } from 'obsidian';
 import { ApiError } from '../data/apiTypes';
 import { ChangeHistory } from '../data/changeHistory';
 import type { WriteQueue } from '../data/writeQueue';
+import { ApiPerspectives } from '../state/apiPerspectives';
 import { ApiWriter } from '../state/apiWrites';
 import { ObsidianVault } from './vaultPort';
 import { buildSnapshot } from '../state/apiSnapshot';
@@ -24,6 +25,7 @@ export class PuristApi {
 	/** The last 50 changes made through the API. Separate from the UI's one undo step. */
 	readonly history = new ChangeHistory();
 	private readonly writer: ApiWriter;
+	private readonly perspectives: ApiPerspectives;
 	private readonly handlers: Record<string, Handler>;
 
 	constructor(
@@ -32,6 +34,7 @@ export class PuristApi {
 		private readonly settings: () => PuristSettings,
 		private readonly version: string,
 		queue: WriteQueue,
+		saveSettings: () => Promise<void>,
 	) {
 		this.writer = new ApiWriter({
 			vault: new ObsidianVault(app),
@@ -50,6 +53,13 @@ export class PuristApi {
 			settings,
 			today: localToday,
 		});
+		this.perspectives = new ApiPerspectives({
+			settings,
+			save: saveSettings,
+			queue,
+			ready: async () => void (await store.readFresh()),
+			runQuery: (query) => store.runQuery(query),
+		});
 		this.handlers = {
 			status: () => this.status(),
 			snapshot: () => this.snapshot(),
@@ -61,6 +71,10 @@ export class PuristApi {
 			'tasks.move': (p, d) => this.writer.move(p, d),
 			'tasks.delete': (p, d) => this.writer.delete(p, d),
 			'changes.undo': (p) => this.writer.undo(p),
+			'perspectives.preview': (p) => this.perspectives.preview(p),
+			'perspectives.create': (p) => this.perspectives.create(p),
+			'perspectives.update': (p) => this.perspectives.update(p),
+			'perspectives.delete': (p) => this.perspectives.delete(p),
 		};
 	}
 
