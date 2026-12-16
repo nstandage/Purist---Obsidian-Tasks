@@ -98,6 +98,8 @@ export interface TasksConfig {
 	globalFilter: string;
 	format: 'emoji' | 'dataview';
 	setCancelledDate: boolean;
+	/** Tasks adds today's date as the created date to every task it adds. */
+	setCreatedDate: boolean;
 	/** Status symbol -> type. */
 	statuses: Record<string, StatusType>;
 }
@@ -106,6 +108,7 @@ export const DEFAULT_TASKS_CONFIG: TasksConfig = {
 	globalFilter: '',
 	format: 'emoji',
 	setCancelledDate: true,
+	setCreatedDate: false,
 	statuses: { ' ': 'TODO', x: 'DONE', '/': 'IN_PROGRESS', '-': 'CANCELLED' },
 };
 

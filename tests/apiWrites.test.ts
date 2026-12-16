@@ -247,3 +247,179 @@ describe('the shared queue', () => {
 		expect(uiDone).toBe(true);
 	});
 });
+
+
+// ---- add and edit, with a Tasks that ignores rules it cannot read ----
+
+import { descriptionOf, readFields } from '../src/data/taskFields';
+
+const PRI = { highest: 0, high: 1, medium: 2, none: 3, low: 4, lowest: 5 } as const;
+
+/** Like Tasks: reads fields off the line, and drops a recurrence rule it does not understand. */
+function tasksLike(vault: FakeVault) {
+	return async () => {
+		const tasks: TaskItem[] = [];
+		for (const [path, content] of vault.files) {
+			splitDoc(content).lines.forEach((raw, line) => {
+				const box = parseCheckbox(raw);
+				if (!box || (box.symbol !== ' ' && box.symbol !== '/') || !raw.includes('#task')) return;
+				const f = readFields(raw, config) ?? {};
+				const understood = f.recurrence && /^every (day|week|month|year|\d+ (days|weeks|months)|weekday)/i.test(f.recurrence);
+				tasks.push(task({
+					path, line, raw, text: descriptionOf(raw, config) ?? '',
+					due: f.due ?? null, start: f.start ?? null, scheduled: f.scheduled ?? null,
+					priority: f.priority ? PRI[f.priority as keyof typeof PRI] : 3,
+					recurrence: understood ? (f.recurrence as string) : '',
+				}));
+			});
+		}
+		return { tasks, projects, config };
+	};
+}
+
+function setupFields(files: Record<string, string> = {}) {
+	const s = setup(files);
+	const fresh = tasksLike(s.vault);
+	const writer = new ApiWriter({
+		vault: s.vault, queue: s.queue, history: s.history, fresh, settle: async () => {},
+		toggle: () => fakeToggle, settings: () => DEFAULT_SETTINGS, today: () => TODAY,
+	});
+	return { ...s, writer };
+}
+
+describe('add', () => {
+	it('adds to the inbox with the global filter, and returns the task as Tasks sees it', async () => {
+		const { vault, writer } = setupFields();
+		const r = await writer.add({ projectPath: null, fields: { text: 'Buy strings', due: '2026-12-20', priority: 'high' } }, 'iPhone');
+		expect(vault.get(INBOX)).toContain('- [ ] #task Buy strings ⏫ 📅 2026-12-20');
+		expect(r.task).toMatchObject({ text: 'Buy strings', due: '2026-12-20', priority: 'high' });
+		expect(r.changeId).toMatch(/^c-/);
+	});
+	it('adds under a live project’s actions heading, and refuses other destinations', async () => {
+		const { vault, writer } = setupFields();
+		await writer.add({ projectPath: ALBUM, fields: { text: 'Record drums' } }, 'x');
+		expect(vault.get(ALBUM)).toMatch(/## Actions\n[\s\S]*- \[ \] #task Record drums/);
+		for (const to of ['4. Projects/Nope.md', OLD]) {
+			expect(await failure(writer.add({ projectPath: to, fields: { text: 'x' } }, 'x'))).toMatchObject({ code: 'not_found' });
+		}
+	});
+	it('rejects bad fields with invalid_task and names the field, writing nothing', async () => {
+		const { vault, writer, history } = setupFields();
+		const before = vault.get(INBOX);
+		const bad = [
+			[{ text: 'a\nb' }, 'text'], [{ text: ' ' }, 'text'], [{ text: 'x', due: '2026-02-30' }, 'due'],
+			[{ text: 'x', priority: 'urgent' }, 'priority'], [{ text: 'x', recurrence: 'every day\n' }, 'recurrence'],
+		] as const;
+		for (const [fields, field] of bad) {
+			expect(await failure(writer.add({ projectPath: null, fields }, 'x'))).toMatchObject({ code: 'invalid_task', details: { field } });
+		}
+		expect(vault.get(INBOX)).toBe(before);
+		expect(history.list()).toHaveLength(0);
+	});
+	it('an invalid recurrence rule leaves the note unchanged (Tasks ignores it, so the add is reverted)', async () => {
+		const { vault, writer, history } = setupFields();
+		const before = vault.get(INBOX);
+		const err = await failure(writer.add({ projectPath: null, fields: { text: 'Water plants', recurrence: 'whenever I feel like it' } }, 'x'));
+		expect(err).toMatchObject({ code: 'invalid_task', details: { field: 'recurrence' } });
+		expect(vault.get(INBOX)).toBe(before);
+		expect(history.list()).toHaveLength(0);
+	});
+	it('text that ends in a date is refused, because Tasks would read it as a due date', async () => {
+		const { vault, writer } = setupFields();
+		const before = vault.get(INBOX);
+		const err = await failure(writer.add({ projectPath: null, fields: { text: 'Pay rent 📅 2026-12-01' } }, 'x'));
+		expect(err).toMatchObject({ code: 'invalid_task' });
+		expect(vault.get(INBOX)).toBe(before);
+	});
+	it('a valid repeating task is kept', async () => {
+		const { vault, writer } = setupFields();
+		await writer.add({ projectPath: null, fields: { text: 'Water', recurrence: 'every 6 months when done' } }, 'x');
+		expect(vault.get(INBOX)).toContain('🔁 every 6 months when done');
+	});
+	it('can be undone', async () => {
+		const { vault, writer } = setupFields();
+		const r = await writer.add({ projectPath: null, fields: { text: 'Temp' } }, 'x');
+		await writer.undo({ id: r.changeId });
+		expect(vault.get(INBOX)).toBe(inboxText);
+	});
+	it('reports outcome_unknown if the revert itself fails', async () => {
+		const { vault, writer } = setupFields();
+		const original = vault.process.bind(vault);
+		let calls = 0;
+		vault.process = async (path, fn) => {
+			// Let the add through, then fail the revert.
+			if (++calls > 1) throw new Error('disk full');
+			return original(path, fn);
+		};
+		const err = await failure(writer.add({ projectPath: null, fields: { text: 'x', recurrence: 'not a rule at all' } }, 'x'));
+		expect(err).toMatchObject({ code: 'outcome_unknown' });
+	});
+});
+
+describe('a Tasks that never shows the new line', () => {
+	// Real Tasks can stop re-reading a note after a rule it can't parse, so the new line never appears.
+	function stalled() {
+		const s = setupFields();
+		const real = tasksLike(s.vault);
+		const original = new Map(Object.entries(Object.fromEntries(s.vault.files)));
+		const fresh = async () => {
+			const r = await real();
+			// Only show lines that existed before this test wrote anything.
+			return { ...r, tasks: r.tasks.filter((t) => original.get(t.path)?.split('\n').includes(t.raw)) };
+		};
+		const writer = new ApiWriter({ vault: s.vault, queue: s.queue, history: s.history, fresh, settle: async () => {},
+			toggle: () => fakeToggle, settings: () => DEFAULT_SETTINGS, today: () => TODAY });
+		return { ...s, writer };
+	}
+	it('is reverted and the field most likely at fault is named', async () => {
+		const { vault, writer, history } = stalled();
+		const before = vault.get(INBOX);
+		expect(await failure(writer.add({ projectPath: null, fields: { text: 'New', recurrence: 'every blue moon' } }, 'x')))
+			.toMatchObject({ code: 'invalid_task', details: { field: 'recurrence' } });
+		expect(await failure(writer.edit({ ref: refOf(vault, INBOX, '- [ ] #task Lonely'), changes: { due: '2026-12-25' } }, 'x')))
+			.toMatchObject({ code: 'invalid_task', details: { field: 'due' } });
+		expect(vault.get(INBOX)).toBe(before);
+		expect(history.list()).toHaveLength(0);
+	});
+});
+
+describe('edit', () => {
+	it('changes only the asked fields and returns the task as it is now', async () => {
+		const { vault, writer } = setupFields({ [INBOX]: inboxText.replace('- [ ] #task Lonely', '- [ ] #task Lonely ⏫ 📅 2026-12-18 🆔 abc ^blk') });
+		const raw = '- [ ] #task Lonely ⏫ 📅 2026-12-18 🆔 abc ^blk';
+		const r = await writer.edit({ ref: refOf(vault, INBOX, raw), changes: { due: '2026-12-25', priority: null } }, 'iPhone');
+		expect(vault.get(INBOX)).toContain('- [ ] #task Lonely 📅 2026-12-25 🆔 abc ^blk');
+		expect(r.task).toMatchObject({ due: '2026-12-25', priority: 'none' });
+	});
+	it('edits the text and tags', async () => {
+		const { vault, writer } = setupFields();
+		await writer.edit({ ref: refOf(vault, INBOX, '- [ ] #task Lonely'), changes: { text: 'Lonely planet', addTags: ['travel'] } }, 'x');
+		expect(vault.get(INBOX)).toContain('- [ ] #task Lonely planet #travel');
+	});
+	it('an invalid recurrence rule is reverted and the note is left as it was', async () => {
+		const { vault, writer, history } = setupFields();
+		const before = vault.get(INBOX);
+		const err = await failure(writer.edit({ ref: refOf(vault, INBOX, '- [ ] #task Lonely'), changes: { recurrence: 'every blue moon' } }, 'x'));
+		expect(err).toMatchObject({ code: 'invalid_task', details: { field: 'recurrence' } });
+		expect(vault.get(INBOX)).toBe(before);
+		expect(history.list()).toHaveLength(0);
+	});
+	it('an edit that changes nothing writes nothing', async () => {
+		const { vault, writer, history } = setupFields();
+		const r = await writer.edit({ ref: refOf(vault, INBOX, '- [ ] #task Lonely'), changes: { priority: 'none' } }, 'x');
+		expect(r).toMatchObject({ changeId: null, task: null });
+		expect(history.list()).toHaveLength(0);
+	});
+	it('refuses a stale ref with conflict', async () => {
+		const { vault, writer } = setupFields();
+		const ref = refOf(vault, INBOX, '- [ ] #task Lonely');
+		vault.files.set(INBOX, vault.get(INBOX).replace('Lonely', 'Lonelier'));
+		expect(await failure(writer.edit({ ref, changes: { due: '2026-12-25' } }, 'x'))).toMatchObject({ code: 'conflict' });
+	});
+	it('edit can be undone', async () => {
+		const { vault, writer } = setupFields();
+		const r = await writer.edit({ ref: refOf(vault, INBOX, '- [ ] #task Lonely'), changes: { due: '2026-12-25' } }, 'x');
+		await writer.undo({ id: r.changeId });
+		expect(vault.get(INBOX)).toBe(inboxText);
+	});
+});

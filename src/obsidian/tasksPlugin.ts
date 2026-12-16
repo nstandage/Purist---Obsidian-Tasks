@@ -76,6 +76,7 @@ interface SavedTasksSettings {
 	globalFilter?: string;
 	taskFormat?: string;
 	setCancelledDate?: boolean;
+	setCreatedDate?: boolean;
 	statusSettings?: { coreStatuses?: SavedStatus[]; customStatuses?: SavedStatus[] };
 }
 
@@ -90,6 +91,7 @@ export async function loadTasksConfig(app: App): Promise<TasksConfig> {
 		globalFilter: data.globalFilter ?? '',
 		format: data.taskFormat === 'dataview' ? 'dataview' : 'emoji',
 		setCancelledDate: data.setCancelledDate ?? true,
+		setCreatedDate: data.setCreatedDate ?? false,
 		statuses: {
 			...DEFAULT_TASKS_CONFIG.statuses,
 			...Object.fromEntries(statuses.map((s) => [s.symbol, s.type])),

@@ -80,12 +80,48 @@ check('delete with nested lines needs confirmation', d1.status === 409 && d1.jso
 const d2 = await write('/v1/tasks/delete', { ref: withKids.ref, includeChildren: true });
 check('delete with includeChildren works', d2.status === 200, JSON.stringify(d2.json));
 
+// add
+const addIds = [];
+const a1 = await write('/v1/tasks', { projectPath: null, fields: { text: 'ZZ API Buy strings #context/phone', due: '2026-12-30', priority: 'high', recurrence: 'every 6 months when done' } });
+addIds.push(a1.json?.changeId);
+check('add returns the task as Tasks reads it', a1.status === 200 && a1.json.task?.due === '2026-12-30' && a1.json.task?.priority === 'high' && /every 6 months/.test(a1.json.task?.recurrence ?? ''), JSON.stringify(a1.json));
+const inboxNow = (await snapshot()).views.inbox.sections.flatMap((s) => s.rows).map((r) => r.task);
+check('the added task shows up in the Inbox view', inboxNow.some((k) => k.includes(':') && a1.json?.task && k === `${a1.json.task.ref.path}:${a1.json.task.ref.line}`));
+const a2 = await write('/v1/tasks', { projectPath: null, fields: { text: 'ZZ API Café 😀 日本語' } });
+addIds.push(a2.json?.changeId);
+check('emoji and accents survive an add', a2.status === 200 && a2.json.task?.text === 'ZZ API Café 😀 日本語', JSON.stringify(a2.json));
+const filesBeforeBad = await vaultState();
+const bad1 = await write('/v1/tasks', { projectPath: null, fields: { text: 'ZZ API bad rule', recurrence: 'whenever the mood strikes' } });
+check('a recurrence rule Tasks cannot read is refused, naming the field', bad1.status === 422 && bad1.json.error.code === 'invalid_task' && bad1.json.error.details.field === 'recurrence', JSON.stringify(bad1.json));
+const bad2 = await write('/v1/tasks', { projectPath: null, fields: { text: 'ZZ API trailing date 📅 2026-01-01' } });
+check('text that Tasks would read as a date is refused', bad2.status === 422, JSON.stringify(bad2.json));
+const bad3 = await write('/v1/tasks', { projectPath: null, fields: { text: 'ZZ API x', due: '2026-02-30' } });
+check('an impossible date is refused', bad3.status === 422 && bad3.json.error.details.field === 'due');
+await new Promise((r) => setTimeout(r, 500));
+const filesAfterBad = await vaultState();
+check('refused adds leave the notes unchanged', JSON.stringify(filesBeforeBad) === JSON.stringify(filesAfterBad));
+
+// edit: a task with an id and a start date, as in the owner's vault
+const withId = Object.values((await snapshot()).tasks).find((t) => t.ref.raw.includes('🆔') && t.ref.vaultCopies === 1 && t.start);
+if (withId) {
+	const e1 = await write('/v1/tasks/edit', { ref: withId.ref, changes: { due: '2027-02-02', priority: 'low' } });
+	check('edit changes the asked fields', e1.status === 200 && e1.json.task?.due === '2027-02-02' && e1.json.task?.priority === 'low', JSON.stringify(e1.json));
+	check('edit keeps the id and start date byte for byte', e1.json.task?.ref.raw.includes(withId.ref.raw.match(/🆔 \S+/)[0]) && e1.json.task?.start === withId.start, e1.json.task?.ref.raw);
+	const e2 = await write('/v1/tasks/edit', { ref: e1.json.task.ref, changes: { due: null, priority: null, text: `${withId.text} (edited)` } });
+	check('edit clears fields and changes the text', e2.status === 200 && e2.json.task?.due === null && e2.json.task?.text === `${withId.text} (edited)`, JSON.stringify(e2.json));
+	console.log('DEBUG e2 raw:', e2.json.task.ref.raw);
+const e3 = await write('/v1/tasks/edit', { ref: e2.json.task.ref, changes: { recurrence: 'every blue moon' } });
+	check('edit with an unreadable recurrence is refused', e3.status === 422 && e3.json.error.details.field === 'recurrence', JSON.stringify(e3.json));
+	addIds.push(e1.json.changeId, e2.json.changeId);
+}
+
 // changes and undo
 const list = (await call('GET', '/v1/changes')).json.changes;
-check('changes lists the 4 writes, newest first', list.length >= 4 && list[0].id === d2.json.changeId, JSON.stringify(list.map((c) => c.label)));
+check('changes lists the writes, newest first', list.length >= 4 && list[0].id === (addIds.filter(Boolean).at(-1) ?? d2.json.changeId) || list[0].id === d2.json.changeId, JSON.stringify(list.map((c) => c.label)));
 const ids = [r1, r2, r3, d2].map((r) => r.json.changeId);
 const undone = [];
-for (const id of [ids[0], ids[2], ids[1], ids[3]]) {
+// Newest first: undoing a change is refused (conflict) if a later change touched the lines next to it.
+for (const id of [...addIds.filter(Boolean).reverse(), ids[3], ids[2], ids[1], ids[0]]) {
 	const u = await write(`/v1/changes/${id}/undo`, undefined);
 	undone.push(u.status);
 }

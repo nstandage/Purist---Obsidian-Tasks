@@ -21,6 +21,7 @@ export type ApiErrorCode =
 	| 'has_dependents'
 	| 'project_exists'
 	| 'undo_expired'
+	| 'outcome_unknown'
 	| 'perspective_changed'
 	| 'invalid_task'
 	| 'invalid_query'

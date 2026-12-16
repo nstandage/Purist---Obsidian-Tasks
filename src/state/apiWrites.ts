@@ -10,12 +10,15 @@ import {
 	cancelTasks,
 	completeTasks,
 	deleteBlocks,
+	addTask,
 	moveTasks,
 	readBlocks,
+	replaceTask,
 	type Toggle,
 } from '../data/operations';
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
+import { FieldError, firstMismatch, planAdd, planEdit, type Expected, type Fields } from '../data/taskFields';
 import { ConflictError, revert, type FileChange, type VaultPort } from '../data/transaction';
 import type { Day, Project, TaskItem, TaskRef, TasksConfig } from '../data/types';
 import type { WriteQueue } from '../data/writeQueue';
@@ -64,6 +67,7 @@ export function parseRef(value: unknown): ApiRef {
 /** Turns failures from the data layer into errors with a code. */
 function asApiError(error: unknown): ApiError {
 	if (error instanceof ApiError) return error;
+	if (error instanceof FieldError) return new ApiError('invalid_task', error.message, { field: error.field });
 	if (error instanceof ConflictError) {
 		return new ApiError('conflict', 'This task changed while it was being written. Nothing was changed.', {
 			reason: 'not_found',
@@ -74,6 +78,16 @@ function asApiError(error: unknown): ApiError {
 	if (/could not complete this task/i.test(message)) return new ApiError('invalid_task', message);
 	console.error('Purist API write failed', error);
 	return new ApiError('internal', `The change failed: ${message}`);
+}
+
+/**
+ * When Tasks never shows the new line (it can stop re-reading a note that has a rule it can't
+ * parse), the field most likely at fault: a recurrence rule if one was asked for, then a date.
+ */
+function unseenField(expected: Expected): string {
+	if (typeof expected.recurrence === 'string') return 'recurrence';
+	for (const f of ['due', 'start', 'scheduled'] as const) if (typeof expected[f] === 'string') return f;
+	return 'text';
 }
 
 export class ApiWriter {
@@ -130,6 +144,68 @@ export class ApiWriter {
 		});
 	}
 
+	add(params: unknown, device: string): Promise<WriteResult> {
+		const p = (params ?? {}) as { projectPath?: unknown; fields?: unknown };
+		if (p.projectPath !== null && p.projectPath !== undefined && typeof p.projectPath !== 'string') {
+			throw new ApiError('bad_request', 'projectPath must be text or null.');
+		}
+		if (!p.fields || typeof p.fields !== 'object') throw new ApiError('bad_request', 'fields is required.');
+		const destination = (p.projectPath as string | null | undefined) ?? null;
+		const fields = p.fields as Fields;
+		return this.d.queue.run(async () => {
+			const fresh = await this.d.fresh();
+			const settings = this.d.settings();
+			if (destination !== null) {
+				const project = fresh.projects.get(destination);
+				if (!project || !isLive(project, settings)) throw new ApiError('not_found', 'That project does not exist or is not active.');
+			}
+			let plan;
+			try {
+				plan = planAdd(fields, fresh.config, this.d.today());
+			} catch (error) {
+				throw asApiError(error);
+			}
+			let changes: FileChange[];
+			try {
+				changes = await addTask(this.d.vault, plan.line, destination, settings);
+			} catch (error) {
+				throw asApiError(error);
+			}
+			return this.finishFieldWrite('Add task', device, changes, plan.line, plan.expected, destination ?? settings.inboxFile, -1);
+		});
+	}
+
+	edit(params: unknown, device: string): Promise<WriteResult> {
+		const p = (params ?? {}) as { changes?: unknown };
+		if (!p.changes || typeof p.changes !== 'object') throw new ApiError('bad_request', 'changes is required.');
+		const requested = p.changes as Fields;
+		return this.taskWrite(
+			params,
+			device,
+			'Edit',
+			() => Promise.resolve([]), // replaced below: the edit needs the task's current text
+			'Nothing needed to change.',
+			async (ref, fresh) => {
+				const item = fresh.tasks.find((t) => t.path === ref.path && t.line === ref.line && t.raw === ref.raw);
+				if (!item) throw new ApiError('conflict', 'This task changed since your list was loaded. Nothing was changed.', { reason: 'not_found', candidates: [] });
+				let plan;
+				try {
+					plan = planEdit(item.raw, item.text, requested, fresh.config);
+				} catch (error) {
+					throw asApiError(error);
+				}
+				if (plan.line === item.raw) return null;
+				let changes: FileChange[];
+				try {
+					changes = await replaceTask(this.d.vault, ref, plan.line);
+				} catch (error) {
+					throw asApiError(error);
+				}
+				return { changes, line: plan.line, expected: plan.expected, at: ref.line };
+			},
+		);
+	}
+
 	undo(params: unknown): Promise<WriteResult> {
 		const id = (params as { id?: unknown } | null)?.id;
 		if (typeof id !== 'string' || !id) throw new ApiError('bad_request', 'A change id is required.');
@@ -164,11 +240,17 @@ export class ApiWriter {
 		label: string,
 		work: (ref: TaskRef, fresh: FreshData) => Promise<FileChange[]>,
 		nothingMessage: string | null = null,
+		fieldWork?: (ref: TaskRef, fresh: FreshData) => Promise<{ changes: FileChange[]; line: string; expected: Expected; at: number } | null>,
 	): Promise<WriteResult> {
 		const ref = parseRef((params as { ref?: unknown } | null)?.ref);
 		return this.d.queue.run(async () => {
 			const fresh = await this.d.fresh();
 			const found = await this.find(ref, fresh);
+			if (fieldWork) {
+				const done = await fieldWork(found, fresh);
+				if (!done) return { changeId: null, label, task: null, message: nothingMessage };
+				return this.finishFieldWrite(label, device, done.changes, done.line, done.expected, found.path, done.at);
+			}
 			let changes: FileChange[];
 			try {
 				changes = await work(found, fresh);
@@ -181,6 +263,51 @@ export class ApiWriter {
 			const after = await this.d.fresh();
 			return { changeId: entry.id, label, task: this.taskNow(after, changes), message: null };
 		});
+	}
+
+	/**
+	 * After an add or an edit: wait for Tasks to re-read, then compare what it reports with what was
+	 * asked. Tasks ignores a rule or date it can't read, so on any difference the change is reverted.
+	 */
+	private async finishFieldWrite(
+		label: string,
+		device: string,
+		changes: FileChange[],
+		line: string,
+		expected: Expected,
+		path: string,
+		nearLine: number,
+	): Promise<WriteResult> {
+		const entry = this.d.history.add(label, device, changes);
+		await this.d.settle(changes.map((c) => c.path));
+		const after = await this.d.fresh();
+		const candidates = after.tasks.filter((t) => t.path === path && t.raw === line);
+		const wanted = changes.flatMap((c) => c.hunks).find((h) => h.inserted.includes(line))?.at;
+		const item =
+			candidates.find((t) => t.line === (wanted ?? nearLine)) ??
+			candidates.sort((a, b) => Math.abs(a.line - nearLine) - Math.abs(b.line - nearLine))[0];
+		const bad: string | null = item ? firstMismatch(expected, item) : unseenField(expected);
+		if (bad === null && item) {
+			return { changeId: entry.id, label, task: taskJson(item, copyCounts(after.tasks)), message: null };
+		}
+		// Tasks reads the line differently from what was asked: put the note back.
+		try {
+			await revert(this.d.vault, changes);
+			this.d.history.remove(entry.id);
+			await this.d.settle(changes.map((c) => c.path));
+		} catch {
+			throw new ApiError(
+				'outcome_unknown',
+				'Tasks read the new line differently from what was asked, and putting the note back failed. Check the note before trying again.',
+			);
+		}
+		throw new ApiError(
+			'invalid_task',
+			item
+				? `Tasks reads the ${bad} differently from what you asked, so nothing was changed.`
+				: `Tasks did not accept the new line (it may not be able to read the ${bad}), so nothing was changed.`,
+			{ field: bad },
+		);
 	}
 
 	/** Finds the task again, immediately before the write. */
