@@ -21,6 +21,11 @@ export interface PuristSettings extends VaultLayout {
 	properties: PropertyNames;
 	/** QuickAdd choice that creates a project. Blank disables creation. */
 	newProjectChoice: string;
+	/**
+	 * The project template asks `plugin.api.takeProjectAnswers(path)` for its status and area before it
+	 * shows a prompt. Off until the template has been changed to do so, so a pop-up can never appear by surprise.
+	 */
+	projectTemplateAcceptsAnswers: boolean;
 	showOnStartDay: boolean;
 	/** Tags nested under this one are listed in the sidebar. Blank hides the section. */
 	tagsParent: string;
@@ -42,6 +47,7 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	onHoldStatus: 'on-hold',
 	ongoingStatus: 'ongoing',
 	newProjectChoice: 'New Project template',
+	projectTemplateAcceptsAnswers: false,
 	showOnStartDay: false,
 	tagsParent: 'context',
 	keys: DEFAULT_BINDINGS,
@@ -94,6 +100,7 @@ export function loadSettings(saved: unknown): PuristSettings {
 		notesHeading: data.notesHeading?.trim() || DEFAULT_SETTINGS.notesHeading,
 		tagsParent: cleanTag(data.tagsParent ?? DEFAULT_SETTINGS.tagsParent),
 		excludedFolders: (data.excludedFolders ?? DEFAULT_SETTINGS.excludedFolders).map(cleanPath).filter(Boolean),
+		projectTemplateAcceptsAnswers: data.projectTemplateAcceptsAnswers === true,
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
 		keys: { ...DEFAULT_BINDINGS, ...data.keys },
 		perspectives: (data.perspectives ?? []).map(toPerspective),

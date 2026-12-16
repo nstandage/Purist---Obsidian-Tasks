@@ -125,7 +125,7 @@ for (const id of [...addIds.filter(Boolean).reverse(), ids[3], ids[2], ids[1], i
 	const u = await write(`/v1/changes/${id}/undo`, undefined);
 	undone.push(u.status);
 }
-check('every change undoes, in any order', undone.every((s) => s === 200), JSON.stringify(undone));
+check('every change undoes (newest first: an older one is refused if a later change touched its neighbours)', undone.every((s) => s === 200), JSON.stringify(undone));
 const again = await write(`/v1/changes/${ids[0]}/undo`, undefined);
 check('undoing twice is undo_expired', again.status === 410, JSON.stringify(again.json));
 await new Promise((r) => setTimeout(r, 600));

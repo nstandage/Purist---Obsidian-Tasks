@@ -113,6 +113,17 @@ export class PuristSettingTab extends PluginSettingTab {
 			'Name of the QuickAdd choice that creates a project. Leave blank to disable project creation.',
 			'newProjectChoice',
 		);
+		new Setting(containerEl)
+			.setName('Project template accepts answers from the API')
+			.setDesc(
+				'Turn on only after your project template asks Purist for its status and area (see the README). While off, the backend server can’t turn a task into a project, so a template pop-up can never appear by surprise.',
+			)
+			.addToggle((t) =>
+				t.setValue(this.settings.projectTemplateAcceptsAnswers).onChange(async (value) => {
+					this.settings.projectTemplateAcceptsAnswers = value;
+					await this.plugin.saveSettings();
+				}),
+			);
 
 		heading('Tags');
 		this.text(

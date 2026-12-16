@@ -86,6 +86,31 @@ Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has 
 - **Excluded folders** are left out of Inbox, Upcoming and project views. A perspective shows whatever its query matches.
 - A project note with no `status` is not listed, but counts as active for "Only available". So does an `ongoing` one.
 
+## Using Purist from a server (optional)
+
+Purist has a UI-free API (`plugin.api`) and, on desktop only, a file-based bridge (`plugin.bridge`) that a separate server can call through the Obsidian command line. The server is a separate project; nothing here changes how Purist works if you never install it.
+
+### Letting a project template take answers
+
+Creating a project from a server can't answer a template's prompts, because nobody is there to click. So the template can ask Purist for its answers first:
+
+1. Turn on **Project template accepts answers from the API** in Purist's settings. It is off by default. While it is off, the API refuses to create projects (`project_creation_not_ready`), so a pop-up can never appear by surprise.
+2. Change your project template so it asks `app.plugins.plugins.purist?.api?.takeProjectAnswers(path)` before it prompts. That returns `{ status, area }` once, or `null`. With answers it uses them; with `null` it asks its questions exactly as before. For Templater, at the top of the template:
+
+```
+<%*
+const answers = app.plugins.plugins.purist?.api?.takeProjectAnswers(tp.file.path(true));
+const status = answers ? answers.status : await tp.system.suggester(["active", "on-hold"], ["active", "on-hold"], false, "Status");
+const area = answers ? answers.area : await tp.system.suggester(["Work", "Home"], ["Work", "Home"], false, "Area");
+-%>
+---
+status: <% status %>
+area: "[[<% area %>]]"
+---
+```
+
+Use your own lists in place of the examples. The answers are only held while the API is creating that one note, and are cleared afterwards whatever happens. If the template doesn't ask within 30 seconds, creation stops with `project_setup_failed`, the task is left alone, and a note that was already made is named, not deleted.
+
 ## Perspectives
 
 A perspective is a Tasks query plus a **Group by** and an **Only available** switch. `hide`, `show`, `short mode` and `group by` lines in the query have no effect.

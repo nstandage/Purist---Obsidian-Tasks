@@ -12,6 +12,8 @@ export interface HistoryEntry {
 	/** ISO time. */
 	at: string;
 	changes: FileChange[];
+	/** Said in the result of an undo, when it leaves something behind (a project note it made). */
+	undoNote: string | null;
 }
 
 export class ChangeHistory {
@@ -23,15 +25,15 @@ export class ChangeHistory {
 		private readonly now: () => Date = () => new Date(),
 	) {}
 
-	add(label: string, device: string, changes: FileChange[]): HistoryEntry {
-		const entry: HistoryEntry = { id: this.makeId(), label, device, at: this.now().toISOString(), changes };
+	add(label: string, device: string, changes: FileChange[], undoNote: string | null = null): HistoryEntry {
+		const entry: HistoryEntry = { id: this.makeId(), label, device, at: this.now().toISOString(), changes, undoNote };
 		this.entries.push(entry);
 		while (this.entries.length > this.limit) this.entries.shift();
 		return entry;
 	}
 
 	/** Newest first. */
-	list(): Omit<HistoryEntry, 'changes'>[] {
+	list(): Omit<HistoryEntry, 'changes' | 'undoNote'>[] {
 		return [...this.entries].reverse().map(({ id, label, device, at }) => ({ id, label, device, at }));
 	}
 

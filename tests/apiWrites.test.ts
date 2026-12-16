@@ -423,3 +423,132 @@ describe('edit', () => {
 		expect(vault.get(INBOX)).toBe(inboxText);
 	});
 });
+
+// ---- task to project ----
+
+import { ProjectAnswers } from '../src/data/projectAnswers';
+
+const NEW = '4. Projects/Plan recital.md';
+function setupProject(opts: { problem?: string | null; fail?: 'api' | 'note' | null; files?: Record<string, string> } = {}) {
+	const s = setup(opts.files);
+	const answers = new ProjectAnswers();
+	const made: { name: string; answers: { status: string; area: string } }[] = [];
+	const writer = new ApiWriter({
+		vault: s.vault, queue: s.queue, history: s.history, fresh: s.fresh, settle: async () => {},
+		toggle: () => fakeToggle, settings: () => DEFAULT_SETTINGS, today: () => TODAY,
+		projectCreationProblem: () => opts.problem ?? null,
+		createProject: async (name, a) => {
+			made.push({ name, answers: a });
+			answers.put(`4. Projects/${name}.md`, a);
+			try {
+				if (opts.fail === 'note') {
+					s.vault.files.set(`4. Projects/${name}.md`, 'status: null\n');
+					throw new ApiError('project_setup_failed', `Setup was not finished. The note “4. Projects/${name}.md” was created and left in place.`, { note: `4. Projects/${name}.md` });
+				}
+				if (opts.fail === 'api') throw new ApiError('project_setup_failed', 'The template did not finish in time.');
+				s.vault.files.set(`4. Projects/${name}.md`, projectText());
+				return `4. Projects/${name}.md`;
+			} finally {
+				answers.clear(`4. Projects/${name}.md`);
+			}
+		},
+	});
+	return { ...s, writer, made, answers };
+}
+const projectParams = (vault: FakeVault, raw: string, over = {}) => ({ ref: refOf(vault, INBOX, raw), name: 'Plan recital', status: 'active', area: 'Personal', allowDependents: false, ...over });
+
+describe('toProject', () => {
+	it('creates the note with the answers, moves the task and its children in, and removes the task', async () => {
+		const { vault, writer, made } = setupProject();
+		const r = await writer.toProject(projectParams(vault, '- [ ] #task Parent'), 'iPhone');
+		expect(made).toEqual([{ name: 'Plan recital', answers: { status: 'active', area: 'Personal' } }]);
+		expect(vault.get(INBOX)).not.toContain('Parent');
+		expect(vault.get(NEW)).toContain('- [ ] #task Child'); // the subtask becomes an action
+		expect(vault.get(NEW)).toContain('- a note'); // the note goes under Ideas & Notes
+		expect(r).toMatchObject({ label: 'Turn into project', projectPath: NEW });
+		expect(r.changeId).toMatch(/^c-/);
+	});
+	it('uses the active status when none is given', async () => {
+		const { vault, writer, made } = setupProject();
+		await writer.toProject(projectParams(vault, '- [ ] #task Lonely', { status: undefined, area: undefined }), 'x');
+		expect(made[0]!.answers).toEqual({ status: 'active', area: '' });
+	});
+	it('undo restores the task, leaves the new note, and says so', async () => {
+		const { vault, writer } = setupProject();
+		const r = await writer.toProject(projectParams(vault, '- [ ] #task Lonely'), 'x');
+		const u = await writer.undo({ id: r.changeId });
+		expect(vault.get(INBOX)).toBe(inboxText);
+		expect(vault.files.has(NEW)).toBe(true);
+		expect(u.message).toMatch(/leaves the new note/);
+	});
+	it('is project_creation_not_ready when the setting is off, and touches nothing', async () => {
+		const { vault, writer, made } = setupProject({ problem: 'Turn on the setting' });
+		const before = [...vault.files.entries()].join();
+		expect(await failure(writer.toProject(projectParams(vault, '- [ ] #task Lonely'), 'x'))).toMatchObject({ code: 'project_creation_not_ready', message: 'Turn on the setting' });
+		expect(made).toHaveLength(0);
+		expect([...vault.files.entries()].join()).toBe(before);
+	});
+	it('a task that others depend on needs allowDependents, and lists their titles', async () => {
+		const files = { [INBOX]: inboxText.replace('- [ ] #task Lonely', '- [ ] #task Lonely 🆔 abc\n- [ ] #task Waiting ⛔ abc') };
+		const { vault, writer, made } = setupProject({ files });
+		const params = projectParams(vault, '- [ ] #task Lonely 🆔 abc');
+		// The fake Tasks does not read ids, so give the writer a view that does.
+		const dep = new ApiWriter({
+			vault, queue: new WriteQueue(), history: new ChangeHistory(), settle: async () => {}, toggle: () => fakeToggle,
+			settings: () => DEFAULT_SETTINGS, today: () => TODAY, projectCreationProblem: () => null,
+			createProject: async () => { made.push({ name: 'x', answers: { status: '', area: '' } }); return NEW; },
+			fresh: async () => {
+				const base = await setup(files).fresh();
+				return { ...base, tasks: base.tasks.map((t) => (t.raw.includes('🆔 abc') ? { ...t, id: 'abc' } : t.raw.includes('⛔ abc') ? { ...t, dependsOn: ['abc'], text: 'Waiting' } : t)) };
+			},
+		});
+		expect(await failure(dep.toProject(params, 'x'))).toMatchObject({ code: 'has_dependents', details: { titles: ['Waiting'] } });
+		expect(made).toHaveLength(0);
+		expect(vault.get(INBOX)).toContain('Lonely');
+		await dep.toProject({ ...params, allowDependents: true }, 'x');
+		expect(vault.get(INBOX)).not.toContain('Lonely 🆔');
+	});
+	it('every failure leaves the task alone', async () => {
+		for (const fail of ['api', 'note'] as const) {
+			const { vault, writer, history } = setupProject({ fail });
+			const err = await failure(writer.toProject(projectParams(vault, '- [ ] #task Lonely'), 'x'));
+			expect(err).toMatchObject({ code: 'project_setup_failed' });
+			expect(vault.get(INBOX)).toBe(inboxText);
+			expect(history.list()).toHaveLength(0);
+		}
+	});
+	it('a half-made note is named and not deleted', async () => {
+		const { vault, writer } = setupProject({ fail: 'note' });
+		const err = await failure(writer.toProject(projectParams(vault, '- [ ] #task Lonely'), 'x'));
+		expect(err.details).toMatchObject({ note: NEW });
+		expect(err.message).toContain(NEW);
+		expect(vault.files.has(NEW)).toBe(true);
+	});
+	it('a stale ref is a conflict and no project is made', async () => {
+		const { vault, writer, made } = setupProject();
+		const params = projectParams(vault, '- [ ] #task Lonely');
+		vault.files.set(INBOX, vault.get(INBOX).replace('Lonely', 'Changed'));
+		expect(await failure(writer.toProject(params, 'x'))).toMatchObject({ code: 'conflict' });
+		expect(made).toHaveLength(0);
+	});
+	it('rejects an unusable name', async () => {
+		const { vault, writer } = setupProject();
+		expect(() => writer.toProject(projectParams(vault, '- [ ] #task Lonely', { name: '###' }), 'x')).toThrow(ApiError);
+	});
+});
+
+describe('ProjectAnswers', () => {
+	it('gives the answers once, then null, so the template asks as usual', () => {
+		const a = new ProjectAnswers();
+		a.put('4. Projects/X.md', { status: 'active', area: 'Home' });
+		expect(a.take('4. Projects/Other.md')).toBeNull();
+		expect(a.take('4. Projects/X.md')).toEqual({ status: 'active', area: 'Home' });
+		expect(a.take('4. Projects/X.md')).toBeNull();
+	});
+	it('clear removes them whatever happened', () => {
+		const a = new ProjectAnswers();
+		a.put('p', { status: 's', area: 'a' });
+		a.clear('p');
+		expect(a.has('p')).toBe(false);
+	});
+});

@@ -12,11 +12,13 @@ import {
 	deleteBlocks,
 	addTask,
 	moveTasks,
+	moveTaskIntoProject,
 	readBlocks,
 	replaceTask,
 	type Toggle,
 } from '../data/operations';
 import { isLive } from '../data/selectors';
+import { projectNameFrom } from '../data/taskLine';
 import type { PuristSettings } from '../data/settings';
 import { FieldError, firstMismatch, planAdd, planEdit, type Expected, type Fields } from '../data/taskFields';
 import { ConflictError, revert, type FileChange, type VaultPort } from '../data/transaction';
@@ -42,6 +44,10 @@ export interface WriteDeps {
 	toggle: () => Toggle;
 	settings: () => PuristSettings;
 	today: () => Day;
+	/** Why a project can't be created right now, or null if it can. */
+	projectCreationProblem?: () => string | null;
+	/** Creates the project note and returns its path. Throws an ApiError, naming the note if it was made. */
+	createProject?: (name: string, answers: { status: string; area: string }) => Promise<string>;
 }
 
 export interface WriteResult {
@@ -51,6 +57,8 @@ export interface WriteResult {
 	/** The task as it is now, in snapshot form, or null if it is no longer open. */
 	task: Record<string, unknown> | null;
 	message: string | null;
+	/** `tasks.toProject` only: the new note. */
+	projectPath?: string;
 }
 
 export function parseRef(value: unknown): ApiRef {
@@ -206,6 +214,57 @@ export class ApiWriter {
 		);
 	}
 
+	/** Turns a task into a project. The task is untouched unless everything succeeds. */
+	toProject(params: unknown, device: string): Promise<WriteResult> {
+		const p = (params ?? {}) as { name?: unknown; status?: unknown; area?: unknown; allowDependents?: unknown };
+		const ref = parseRef((params as { ref?: unknown } | null)?.ref);
+		if (typeof p.name !== 'string' || !projectNameFrom(p.name)) throw new ApiError('bad_request', 'A project needs a name.');
+		for (const f of ['status', 'area'] as const) {
+			if (p[f] !== undefined && typeof p[f] !== 'string') throw new ApiError('bad_request', `${f} must be text.`);
+		}
+		const name = projectNameFrom(p.name);
+		return this.d.queue.run(async () => {
+			const create = this.d.createProject;
+			if (!create) throw new ApiError('project_creation_not_ready', 'Creating projects is not available.');
+			const problem = this.d.projectCreationProblem?.() ?? null;
+			if (problem) throw new ApiError('project_creation_not_ready', problem);
+			const fresh = await this.d.fresh();
+			const found = await this.find(ref, fresh);
+			const item = fresh.tasks.find((t) => t.path === found.path && t.line === found.line && t.raw === found.raw);
+			// Tasks that wait for this one would point at nothing once its line is gone.
+			const dependents = item?.id ? fresh.tasks.filter((t) => t.dependsOn.includes(item.id)) : [];
+			if (dependents.length && p.allowDependents !== true) {
+				throw new ApiError(
+					'has_dependents',
+					`${dependents.length} other task${dependents.length === 1 ? ' depends' : 's depend'} on this one. Turning it into a project removes its line, so nothing was changed. Send allowDependents to continue.`,
+					{ titles: dependents.map((t) => t.text) },
+				);
+			}
+			let block;
+			try {
+				block = (await readBlocks(this.d.vault, [found]))[0];
+			} catch (error) {
+				throw asApiError(error);
+			}
+			if (!block) throw new ApiError('conflict', 'This task changed since your list was loaded. Nothing was changed.', { reason: 'not_found', candidates: [] });
+			const settings = this.d.settings();
+			const path = await create(name, {
+				status: typeof p.status === 'string' && p.status ? p.status : settings.activeStatus,
+				area: typeof p.area === 'string' ? p.area : '',
+			});
+			let changes: FileChange[];
+			try {
+				changes = await moveTaskIntoProject(this.d.vault, block, path, settings, fresh.config);
+			} catch (error) {
+				const e = asApiError(error);
+				throw new ApiError(e.code, `${e.message} The new note “${path}” was created and left in place.`, { ...(e.details as object | null), note: path });
+			}
+			const entry = this.d.history.add('Turn into project', device, changes, `Undoing this puts the task back and leaves the new note “${path}”.`);
+			await this.d.settle([...changes.map((c) => c.path), found.path]);
+			return { changeId: entry.id, label: 'Turn into project', task: null, message: `Created “${path}”. Undoing this puts the task back and leaves the new note.`, projectPath: path } as WriteResult;
+		});
+	}
+
 	undo(params: unknown): Promise<WriteResult> {
 		const id = (params as { id?: unknown } | null)?.id;
 		if (typeof id !== 'string' || !id) throw new ApiError('bad_request', 'A change id is required.');
@@ -228,7 +287,7 @@ export class ApiWriter {
 			}
 			this.d.history.remove(id);
 			await this.d.settle(entry.changes.map((c) => c.path));
-			return { changeId: null, label: `Undo ${entry.label}`, task: null, message: null };
+			return { changeId: null, label: `Undo ${entry.label}`, task: null, message: entry.undoNote };
 		});
 	}
 
