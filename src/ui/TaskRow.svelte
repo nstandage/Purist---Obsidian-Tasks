@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { describeChildren } from '../data/children';
+	import { childParts, describeChildren } from '../data/children';
+	import { dueDayState } from '../data/selectors';
 	import { relativeDay } from '../data/display';
 	import type { Row } from '../state/content';
 	import type { ViewState } from '../state/viewState.svelte';
@@ -14,6 +15,7 @@
 	/** What the chip counts: in a project view the subtasks are rows of their own, but closing hides them too. */
 	let counted = $derived(view.allNested(row));
 	let nestedOpen = $derived(view.nestedOpen(row));
+	let due = $derived(dueDayState(task.due, view.today));
 	let element: HTMLElement | undefined = $state();
 
 	$effect(() => {
@@ -42,6 +44,8 @@
 	class="purist-row"
 	class:is-selected={selected}
 	class:is-dimmed={row.dimmed}
+	class:is-overdue={due === 'overdue'}
+	class:is-today={due === 'today'}
 	style:--purist-depth={row.depth}
 	role="option"
 	aria-selected={selected}
@@ -70,7 +74,6 @@
 				{#if counted.length}
 					<button
 						class="purist-nested-toggle"
-						class:has-subtasks={counted.some((c) => c.kind === 'task')}
 						aria-expanded={nestedOpen}
 						aria-label={`${nestedOpen ? 'Hide' : 'Show'} ${describeChildren(counted)}`}
 						onclick={(e) => {
@@ -79,14 +82,17 @@
 						}}
 						ondblclick={(e) => e.stopPropagation()}
 					>
-						<span use:icon={nestedOpen ? 'chevron-down' : 'chevron-right'}></span>{describeChildren(counted)}
+						<span use:icon={nestedOpen ? 'chevron-down' : 'chevron-right'}></span>
+						{#each childParts(counted) as part (part.kind)}
+							<span class={`purist-nested-part is-${part.kind}`}>{part.text}</span>
+						{/each}
 					</button>
 				{/if}
 				{#if task.due}
 					<span
 						class="purist-date"
-						class:is-overdue={task.due < view.today}
-						class:is-today={task.due === view.today}
+						class:is-overdue={due === 'overdue'}
+						class:is-today={due === 'today'}
 					>
 						<span use:icon={'calendar'}></span>{relativeDay(task.due, view.today)}
 					</span>
@@ -113,7 +119,11 @@
 			</div>
 		{/if}
 		{#if nested.length && nestedOpen}
-			<div class="purist-nested" class:has-subtasks={nested.some((c) => c.kind === 'task')}>
+			<div
+				class="purist-nested"
+				class:has-subtasks={nested.some((c) => c.kind === 'task')}
+				class:has-notes={nested.some((c) => c.kind === 'note')}
+			>
 				{#each nested as child (child.line)}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<div
@@ -143,8 +153,8 @@
 								{#if sub.due}
 									<span
 										class="purist-date"
-										class:is-overdue={sub.due < view.today}
-										class:is-today={sub.due === view.today}
+										class:is-overdue={dueDayState(sub.due, view.today) === 'overdue'}
+										class:is-today={dueDayState(sub.due, view.today) === 'today'}
 									>
 										<span use:icon={'calendar'}></span>{relativeDay(sub.due, view.today)}
 									</span>

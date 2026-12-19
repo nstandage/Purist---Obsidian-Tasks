@@ -66,10 +66,26 @@ export function notesOnly(children: ChildItem[]): ChildItem[] {
 	return kept;
 }
 
+/** How many subtasks and how many notes a list of children holds. */
+export function countChildren(children: ChildItem[]): { subtasks: number; notes: number } {
+	const subtasks = children.filter((c) => c.kind === 'task').length;
+	return { subtasks, notes: children.length - subtasks };
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** "2 subtasks" and "1 note", whichever there are, in that order. */
+export function childParts(children: ChildItem[]): { kind: 'subtasks' | 'notes'; text: string }[] {
+	const { subtasks, notes } = countChildren(children);
+	const parts: { kind: 'subtasks' | 'notes'; text: string }[] = [];
+	if (subtasks) parts.push({ kind: 'subtasks', text: plural(subtasks, 'subtask') });
+	if (notes) parts.push({ kind: 'notes', text: plural(notes, 'note') });
+	return parts;
+}
+
 /** "2 subtasks · 1 note" */
 export function describeChildren(children: ChildItem[]): string {
-	const tasks = children.filter((c) => c.kind === 'task').length;
-	const notes = children.length - tasks;
-	const part = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-	return [tasks ? part(tasks, 'subtask') : '', notes ? part(notes, 'note') : ''].filter(Boolean).join(' · ');
+	return childParts(children)
+		.map((p) => p.text)
+		.join(' · ');
 }

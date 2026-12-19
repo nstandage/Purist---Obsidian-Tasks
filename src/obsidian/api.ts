@@ -25,7 +25,7 @@ function localToday(): string {
 }
 
 export class PuristApi {
-	/** The last 50 changes made through the API. Separate from the UI's one undo step. */
+	/** The last 50 changes made through the API. Separate from the UI's undo steps. */
 	readonly history = new ChangeHistory();
 	/** Answers the project template asks for, only while a project is being made. */
 	private readonly answers = new ProjectAnswers();

@@ -32,11 +32,11 @@ This tests, builds, bumps the version in `package.json`, `manifest.json` and `ve
 
 ## Using it
 
-The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then projects by area. The tags section lists the tags nested under a parent tag (`#context` by default, set in Settings → Tags), without the parent, so `#context/waiting` appears as **waiting**. Click one to see every open task with that tag. Tasks in excluded folders are left out. An orange dot marks a stalled project (active, not ongoing, no open tasks).
+The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then projects by area. The tags section lists the tags nested under a parent tag (`#context` by default, set in Settings → Tags), without the parent, so `#context/waiting` appears as **waiting**. Click one to see every open task with that tag. Tasks in excluded folders are left out. **Upcoming** keeps its name and icon but shows a red pill with the number of open tasks (and due projects) that are overdue, and a yellow pill with the number due today. Either pill is left out when its number is zero. An orange dot marks a stalled project (active, not ongoing, no open tasks).
 
 **Project settings.** Every project view has a row under the title for its **status**, **start** and **due** dates and **sequential**. Changing one writes the note's properties (`status`, `start`, `due`, `sequential` by default; the names are settings) and can be undone. Dates are blank unless you set them.
 
-Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. In the sidebar its name turns orange when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start. Perspectives are Tasks queries, so they cannot include projects.
+Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. In the sidebar its name turns yellow when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start. Perspectives are Tasks queries, so they cannot include projects.
 
 **Missing headings.** A project note is laid out as actions, then notes, then everything else. When you add or move a task into a note that lacks the Actions heading, Purist creates it at the very top (below the properties), with the Notes heading under it, and leaves the rest of the note after them. Both headings are settings.
 
@@ -81,7 +81,7 @@ Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has 
 - **Writes are checked.** If a line changed since Purist read it, nothing is written. A move writes the destination first, and is rolled back if the source then fails.
 - **Cancelling a recurring task ends it.** No next occurrence is created, the same as Tasks' own "set status to cancelled" command. (Unlike that command, Purist leaves the other fields in their original order.)
 - **Delete removes the line for good,** along with any indented subtasks and notes under it. Purist asks first when that is more than one line. ⌘Z undoes it.
-- **Undo is one level.** It refuses if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
+- **Undo goes back 20 steps,** newest first. A step is refused, and dropped so the one before it can be undone, if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
 - **A cancelled project template** (a `status` or `area` of `null`) leaves your task untouched. The half-made note stays so you can finish or delete it.
 - **Excluded folders** are left out of Inbox, Upcoming and project views. A perspective shows whatever its query matches.
 - A project note with no `status` is not listed, but counts as active for "Only available". So does an `ongoing` one.

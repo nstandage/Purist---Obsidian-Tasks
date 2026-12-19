@@ -4,7 +4,7 @@ import type { ListAction } from '../data/keys';
 import { resolveFavorites } from '../data/favorites';
 import { notesOnly } from '../data/children';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
-import { inboxTasks, nestedTags, projectList, upcomingSections } from '../data/selectors';
+import { dueCounts, inboxTasks, nestedTags, projectList } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import type { ChildItem, Day, Favorite, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
@@ -49,6 +49,8 @@ export class ViewState {
 	onLayoutChange: () => void = () => {};
 	selection: Selection = $state.raw(EMPTY_SELECTION);
 	undoLabel: string | null = $state(null);
+	/** How many steps ⌘Z can take back. */
+	undoSteps = $state(0);
 	/** Narrow layout only: the content view is on top of the sidebar. */
 	showingContent = $state(false);
 
@@ -86,11 +88,7 @@ export class ViewState {
 		return null;
 	});
 	inboxCount = $derived(inboxTasks(this.snapshot.tasks, this.settings).length);
-	dueCount = $derived(
-		upcomingSections(this.snapshot.tasks, this.today, this.settings, false, this.snapshot.projects.values())
-			.filter((s) => s.key === 'overdue' || s.key === this.today)
-			.reduce((n, s) => n + s.tasks.length + (s.projects?.length ?? 0), 0),
-	);
+	due = $derived(dueCounts(this.snapshot.tasks, this.today, this.settings, this.snapshot.projects.values()));
 
 	private readonly disposers: (() => void)[] = [];
 
@@ -110,7 +108,10 @@ export class ViewState {
 					this.today = localToday();
 				});
 			}),
-			actions.onUndoChange((label) => (this.undoLabel = label)),
+			actions.onUndoChange((label, steps) => {
+				this.undoLabel = label;
+				this.undoSteps = steps;
+			}),
 		);
 	}
 

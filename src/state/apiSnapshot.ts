@@ -4,7 +4,7 @@
 
 import { resolveFavorites } from '../data/favorites';
 import type { PuristSettings } from '../data/settings';
-import { inboxTasks, isLive, nestedTags, projectList, statusOptions, upcomingSections } from '../data/selectors';
+import { dueCounts, inboxTasks, isLive, nestedTags, projectList, statusOptions } from '../data/selectors';
 import type { Day, Perspective, Project, TaskItem, TasksConfig } from '../data/types';
 import { buildContent, type Content, type Route } from './content';
 
@@ -88,6 +88,8 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function buildSnapshot(input: SnapshotInput): Record<string, unknown> {
 	const { tasks, projects, config, settings, today } = input;
+	const dueNow = dueCounts(tasks, today, settings, projects.values());
+	const dueTotal = dueNow.overdue + dueNow.today;
 	const counts = copyCounts(tasks);
 	const view = (route: Route): Record<string, unknown> =>
 		viewJson(buildContent({ route, tasks, projects, config, settings, today, runQuery: input.runQuery }));
@@ -145,9 +147,7 @@ export function buildSnapshot(input: SnapshotInput): Record<string, unknown> {
 		}),
 		counts: {
 			inbox: inboxTasks(tasks, settings).length,
-			due: upcomingSections(tasks, today, settings, false, projects.values())
-				.filter((s) => s.key === 'overdue' || s.key === today)
-				.reduce((n, s) => n + s.tasks.length + (s.projects?.length ?? 0), 0),
+			due: dueTotal,
 		},
 		tags: tags.map((t) => ({ tag: t.tag, name: t.name, count: t.count })),
 		projectOptions: {

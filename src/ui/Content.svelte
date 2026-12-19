@@ -42,6 +42,7 @@
 				<button
 					class="clickable-icon"
 					aria-label={`Undo ${view.undoLabel}`}
+					title={view.undoSteps > 1 ? `Undo ${view.undoLabel} (${view.undoSteps} steps)` : undefined}
 					use:icon={'undo-2'}
 					onclick={() => view.perform('undo')}
 				></button>

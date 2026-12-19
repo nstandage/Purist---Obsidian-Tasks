@@ -5,6 +5,8 @@ import {
 	availableTasks,
 	dueUrgency,
 	groupTasks,
+	dueCounts,
+	dueDayState,
 	inboxTasks,
 	isLive,
 	nestedTags,
@@ -484,5 +486,39 @@ describe('a blank on-hold status', () => {
 		const sections = upcomingSections([], TODAY, blank, false, [bare, active]);
 		const due = sections.flatMap((s) => s.projects ?? []);
 		expect(due.map((p) => p.name)).toEqual(['Active']);
+	});
+});
+
+describe('dueCounts', () => {
+	const yesterday = '2026-12-09';
+	it('counts overdue and due today apart, tasks and projects together', () => {
+		const counts = dueCounts(
+			[
+				task({ due: yesterday }),
+				task({ due: '2026-11-01' }),
+				task({ due: TODAY }),
+				task({ due: '2026-12-11' }),
+				task({ due: null }),
+			],
+			TODAY,
+			layout,
+			[project('Late', { due: yesterday }), project('Now', { due: TODAY }), project('Later', { due: '2027-03-01' })],
+		);
+		expect(counts).toEqual({ overdue: 3, today: 2 });
+	});
+	it('ignores start and scheduled dates', () => {
+		expect(dueCounts([task({ due: null, scheduled: TODAY, start: TODAY })], TODAY, layout)).toEqual({ overdue: 0, today: 0 });
+	});
+	it('is zero when nothing is due', () => {
+		expect(dueCounts([], TODAY, layout)).toEqual({ overdue: 0, today: 0 });
+	});
+});
+
+describe('dueDayState', () => {
+	it('is overdue before today, today on the day, and nothing otherwise', () => {
+		expect(dueDayState('2026-12-09', TODAY)).toBe('overdue');
+		expect(dueDayState(TODAY, TODAY)).toBe('today');
+		expect(dueDayState('2026-12-11', TODAY)).toBeNull();
+		expect(dueDayState(null, TODAY)).toBeNull();
 	});
 });

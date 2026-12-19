@@ -1,5 +1,5 @@
 // Everything a user can do to tasks, shared by the view, Process Inbox and the
-// commands. Writes run one at a time and each replaces the single undo step.
+// commands. Writes run one at a time and each adds a step to the undo stack.
 
 import { MarkdownView, Notice, TFile, type App } from 'obsidian';
 import { moment } from 'obsidian';
@@ -17,9 +17,10 @@ import {
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
+import { UndoStack } from '../data/undoStack';
 import { WriteQueue } from '../data/writeQueue';
 import { openLineOffset, projectNameFrom, retitleLine } from '../data/taskLine';
-import { revert, type FileChange } from '../data/transaction';
+import { ConflictError, revert, type FileChange } from '../data/transaction';
 import type { Project, TaskItem, TaskRef } from '../data/types';
 import { pickProject, confirmAction, promptForName } from './modals';
 import { createProject } from './projectCreator';
@@ -32,8 +33,8 @@ export type ProjectField = 'status' | 'sequential' | 'start' | 'due';
 
 export class Actions {
 	private readonly vault: ObsidianVault;
-	private lastChange: { label: string; changes: FileChange[] } | null = null;
-	private listeners = new Set<(undoLabel: string | null) => void>();
+	private readonly undoStack = new UndoStack();
+	private listeners = new Set<(undoLabel: string | null, steps: number) => void>();
 	/** Called when something else took the Purist tab's place. */
 	reveal: () => void = () => {};
 
@@ -51,15 +52,16 @@ export class Actions {
 		return this.settings().newProjectChoice.trim() !== '';
 	}
 
-	onUndoChange(listener: (label: string | null) => void): () => void {
+	/** Told the label of the step an undo would take back (null when none) and how many steps there are. */
+	onUndoChange(listener: (label: string | null, steps: number) => void): () => void {
 		this.listeners.add(listener);
-		listener(this.lastChange?.label ?? null);
+		listener(this.undoStack.top()?.label ?? null, this.undoStack.size);
 		return () => this.listeners.delete(listener);
 	}
 
-	private setUndo(entry: { label: string; changes: FileChange[] } | null): void {
-		this.lastChange = entry;
-		for (const listener of this.listeners) listener(entry?.label ?? null);
+	private announceUndo(): void {
+		const label = this.undoStack.top()?.label ?? null;
+		for (const listener of this.listeners) listener(label, this.undoStack.size);
 	}
 
 	private api(): TasksApiV1 | null {
@@ -75,7 +77,8 @@ export class Actions {
 			try {
 				const changes = await work();
 				if (changes.length) {
-					this.setUndo({ label, changes });
+					this.undoStack.push({ label, changes });
+					this.announceUndo();
 					await this.store.settle(changes.map((c) => c.path));
 				}
 				return true;
@@ -301,22 +304,34 @@ export class Actions {
 	}
 
 	undo(): Promise<boolean> {
-		const entry = this.lastChange;
-		if (!entry) {
-			new Notice('Purist: nothing to undo.');
-			return Promise.resolve(false);
-		}
 		const run = async () => {
-			// Another write may have replaced the entry while this one waited.
-			if (this.lastChange !== entry) return false;
+			// Read when it is this undo's turn, so several quick undos each take a different step.
+			const entry = this.undoStack.top();
+			if (!entry) {
+				new Notice('Purist: nothing to undo.');
+				return false;
+			}
 			try {
 				await revert(this.vault, entry.changes);
-				this.setUndo(null);
+				this.undoStack.pop();
+				this.announceUndo();
 				await this.store.settle(entry.changes.map((c) => c.path));
 				new Notice(`Purist: undid “${entry.label}”.`);
 				return true;
 			} catch (error) {
-				new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`, 8000);
+				if (error instanceof ConflictError) {
+					// The note changed since, so this step can never be undone. Forget it so older steps stay reachable.
+					this.undoStack.pop();
+					this.announceUndo();
+					new Notice(
+						`Purist: couldn’t undo “${entry.label}” because the note changed since. Nothing was changed.${
+							this.undoStack.size ? ' Undo again for the step before.' : ''
+						}`,
+						8000,
+					);
+				} else {
+					new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`, 8000);
+				}
 				return false;
 			}
 		};

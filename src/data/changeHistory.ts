@@ -1,5 +1,5 @@
 // The last 50 task changes made through the API, in memory. Separate from the
-// one undo step the UI keeps: neither can overwrite the other.
+// undo steps the UI keeps: neither can overwrite the other.
 
 import type { FileChange } from './transaction';
 

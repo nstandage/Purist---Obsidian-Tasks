@@ -119,6 +119,33 @@ export function upcomingSections(
 	return sections;
 }
 
+export interface DueCounts {
+	/** Due before today. */
+	overdue: number;
+	/** Due today. */
+	today: number;
+}
+
+/**
+ * What the sidebar flags on Upcoming: open tasks and projects due before today,
+ * and due today. Start and scheduled dates never count, whatever "show on start
+ * day" is set to.
+ */
+export function dueCounts(
+	tasks: TaskItem[],
+	today: Day,
+	layout: VaultLayout,
+	projects: Iterable<Project> = [],
+): DueCounts {
+	const counts: DueCounts = { overdue: 0, today: 0 };
+	for (const section of upcomingSections(tasks, today, layout, false, projects)) {
+		const size = section.tasks.length + (section.projects?.length ?? 0);
+		if (section.key === 'overdue') counts.overdue = size;
+		else if (section.key === today) counts.today = size;
+	}
+	return counts;
+}
+
 function hasStatus(project: Project, status: string): boolean {
 	return status !== '' && project.status === status;
 }
@@ -165,6 +192,15 @@ export function dueUrgency(due: Day | null, today: Day): DueUrgency {
 	if (!due) return null;
 	if (due < today) return 'late';
 	return due <= addDays(today, DUE_SOON_DAYS) ? 'soon' : null;
+}
+
+/** Whether a task's due date has passed, is today, or neither. What the row's bar and date chip show. */
+export type DueDayState = 'overdue' | 'today' | null;
+
+export function dueDayState(due: Day | null, today: Day): DueDayState {
+	if (!due) return null;
+	if (due < today) return 'overdue';
+	return due === today ? 'today' : null;
 }
 
 /** Path -> line of the first open task in that note. */

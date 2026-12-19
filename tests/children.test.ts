@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { childrenOf, describeChildren, noteText, notesOnly } from '../src/data/children';
+import { childParts, childrenOf, describeChildren, noteText, notesOnly } from '../src/data/children';
 import { loadSettings } from '../src/data/settings';
 import type { TaskItem } from '../src/data/types';
 import { buildContent } from '../src/state/content';
@@ -117,5 +117,18 @@ describe('closing a task in a project view', () => {
 
 	it('hides only what is under a closed subtask', () => {
 		expect(lines((t) => t !== sub)).toEqual([0, 1, 3]);
+	});
+});
+
+describe('childParts', () => {
+	it('lists subtasks before notes, each only when there are some', () => {
+		const t = { kind: 'task' } as never;
+		const n = { kind: 'note' } as never;
+		expect(childParts([n, t, n])).toEqual([
+			{ kind: 'subtasks', text: '1 subtask' },
+			{ kind: 'notes', text: '2 notes' },
+		]);
+		expect(childParts([n])).toEqual([{ kind: 'notes', text: '1 note' }]);
+		expect(childParts([])).toEqual([]);
 	});
 });

@@ -99,7 +99,20 @@
 >
 	<nav class="purist-sidebar">
 		{@render item({ type: 'inbox' }, 'Inbox', 'inbox', view.inboxCount)}
-		{@render item({ type: 'upcoming' }, 'Upcoming', 'calendar-days', view.dueCount)}
+		<button class="purist-nav" class:is-active={active({ type: 'upcoming' })} onclick={() => view.go({ type: 'upcoming' })}>
+			<span class="purist-nav-icon" use:icon={'calendar-days'}></span>
+			<span class="purist-nav-name">Upcoming</span>
+			{#if view.due.overdue > 0}
+				<span class="purist-pill is-overdue" aria-label={`${view.due.overdue} overdue`} title="Overdue">
+					{view.due.overdue}
+				</span>
+			{/if}
+			{#if view.due.today > 0}
+				<span class="purist-pill is-today" aria-label={`${view.due.today} due today`} title="Due today">
+					{view.due.today}
+				</span>
+			{/if}
+		</button>
 
 		{#if view.favorites.length}
 			{@render heading('favorites', 'Favorites')}
