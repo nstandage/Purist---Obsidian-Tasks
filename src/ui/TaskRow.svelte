@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { childParts, describeChildren } from '../data/children';
+	import { refKey } from '../data/pendingTasks';
 	import { dueDayState } from '../data/selectors';
 	import { relativeDay } from '../data/display';
 	import type { Row } from '../state/content';
@@ -16,6 +17,8 @@
 	let counted = $derived(view.allNested(row));
 	let nestedOpen = $derived(view.nestedOpen(row));
 	let due = $derived(dueDayState(task.due, view.today));
+	/** Tapped, and on its way out: shown done at once so there is no doubt the tap registered. */
+	let completing = $derived(view.completing.has(task.key));
 	let element: HTMLElement | undefined = $state();
 
 	$effect(() => {
@@ -44,6 +47,7 @@
 	class="purist-row"
 	class:is-selected={selected}
 	class:is-dimmed={row.dimmed}
+	class:is-completing={completing}
 	class:is-overdue={due === 'overdue'}
 	class:is-today={due === 'today'}
 	style:--purist-depth={row.depth}
@@ -51,7 +55,9 @@
 	aria-selected={selected}
 	tabindex="-1"
 	onclick={select}
-	ondblclick={() => void view.actions.edit(task)}
+	ondblclick={() => {
+		if (!completing) void view.actions.edit(task);
+	}}
 	oncontextmenu={menu}
 >
 	<button
@@ -59,8 +65,10 @@
 		class:is-in-progress={task.statusType === 'IN_PROGRESS'}
 		data-priority={PRIORITY[task.priority] ?? ''}
 		aria-label="Complete"
+		disabled={completing}
 		onclick={(e) => {
 			e.stopPropagation();
+			if (host.isMobile && view.tooSoonAfterCheck()) return;
 			void view.actions.complete([task]);
 		}}
 		ondblclick={(e) => e.stopPropagation()}
@@ -143,8 +151,11 @@
 								class:is-in-progress={sub.statusType === 'IN_PROGRESS'}
 								data-priority={PRIORITY[sub.priority] ?? ''}
 								aria-label="Complete subtask"
+								disabled={view.completing.has(refKey(sub))}
+								class:is-completing={view.completing.has(refKey(sub))}
 								onclick={(e) => {
 									e.stopPropagation();
+									if (host.isMobile && view.tooSoonAfterCheck()) return;
 									void view.actions.complete([sub]);
 								}}
 							></button>

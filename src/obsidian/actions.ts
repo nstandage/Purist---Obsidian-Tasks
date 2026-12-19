@@ -17,6 +17,7 @@ import {
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
+import { PendingTasks } from '../data/pendingTasks';
 import { UndoStack } from '../data/undoStack';
 import { WriteQueue } from '../data/writeQueue';
 import { openLineOffset, projectNameFrom, retitleLine } from '../data/taskLine';
@@ -34,6 +35,8 @@ export type ProjectField = 'status' | 'sequential' | 'start' | 'due';
 export class Actions {
 	private readonly vault: ObsidianVault;
 	private readonly undoStack = new UndoStack();
+	private readonly pending = new PendingTasks();
+	private pendingListeners = new Set<(keys: Set<string>) => void>();
 	private listeners = new Set<(undoLabel: string | null, steps: number) => void>();
 	/** Called when something else took the Purist tab's place. */
 	reveal: () => void = () => {};
@@ -59,6 +62,17 @@ export class Actions {
 		return () => this.listeners.delete(listener);
 	}
 
+	/** Told which tasks have been tapped (complete or cancel) and are still being written. */
+	onPendingChange(listener: (keys: Set<string>) => void): () => void {
+		this.pendingListeners.add(listener);
+		listener(this.pending.keys());
+		return () => this.pendingListeners.delete(listener);
+	}
+
+	private announcePending(): void {
+		for (const listener of this.pendingListeners) listener(this.pending.keys());
+	}
+
 	private announceUndo(): void {
 		const label = this.undoStack.top()?.label ?? null;
 		for (const listener of this.listeners) listener(label, this.undoStack.size);
@@ -71,8 +85,12 @@ export class Actions {
 		return null;
 	}
 
-	/** Runs one write after any already in progress. Returns false if it failed. */
-	private write(label: string, work: () => Promise<FileChange[]>): Promise<boolean> {
+	/**
+	 * Runs one write after any already in progress. Returns false if it failed.
+	 * The tasks are shown as pending from the moment this is called until the
+	 * write has finished and the list has caught up.
+	 */
+	private write(label: string, work: () => Promise<FileChange[]>, pending: TaskRef[] = []): Promise<boolean> {
 		const run = async () => {
 			try {
 				const changes = await work();
@@ -86,9 +104,19 @@ export class Actions {
 				new Notice(`Purist: ${error instanceof Error ? error.message : String(error)}`, 8000);
 				await this.store.reload();
 				return false;
+			} finally {
+				this.pending.release(pending);
+				this.announcePending();
 			}
 		};
 		return this.queue.run(run);
+	}
+
+	/** Marks tasks as pending right away, so the row can react before the write starts. */
+	private claim(tasks: TaskRef[]): TaskRef[] {
+		const fresh = this.pending.claim(tasks);
+		if (fresh.length) this.announcePending();
+		return fresh;
 	}
 
 	private count(label: string, tasks: TaskRef[]): string {
@@ -98,20 +126,30 @@ export class Actions {
 	complete(tasks: TaskRef[]): Promise<boolean> {
 		const api = this.api();
 		if (!api || !tasks.length) return Promise.resolve(false);
-		return this.write(this.count('Complete', tasks), () =>
-			completeTasks(
-				this.vault,
-				tasks,
-				(line, path) => api.executeToggleTaskDoneCommand(line, path),
-				this.store.snapshot.config,
-			),
+		// A second tap on a task already being completed does nothing.
+		const fresh = this.claim(tasks);
+		if (!fresh.length) return Promise.resolve(false);
+		return this.write(
+			this.count('Complete', fresh),
+			() =>
+				completeTasks(
+					this.vault,
+					fresh,
+					(line, path) => api.executeToggleTaskDoneCommand(line, path),
+					this.store.snapshot.config,
+				),
+			fresh,
 		);
 	}
 
 	cancel(tasks: TaskRef[]): Promise<boolean> {
 		if (!tasks.length) return Promise.resolve(false);
-		return this.write(this.count('Cancel', tasks), () =>
-			cancelTasks(this.vault, tasks, this.store.snapshot.config, moment().format('YYYY-MM-DD')),
+		const fresh = this.claim(tasks);
+		if (!fresh.length) return Promise.resolve(false);
+		return this.write(
+			this.count('Cancel', fresh),
+			() => cancelTasks(this.vault, fresh, this.store.snapshot.config, moment().format('YYYY-MM-DD')),
+			fresh,
 		);
 	}
 

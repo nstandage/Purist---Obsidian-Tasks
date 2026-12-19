@@ -51,6 +51,8 @@ export class ViewState {
 	undoLabel: string | null = $state(null);
 	/** How many steps ⌘Z can take back. */
 	undoSteps = $state(0);
+	/** Tasks that were just completed or cancelled and are still being written. */
+	completing: ReadonlySet<string> = $state.raw(new Set<string>());
 	/** Narrow layout only: the content view is on top of the sidebar. */
 	showingContent = $state(false);
 
@@ -108,6 +110,7 @@ export class ViewState {
 					this.today = localToday();
 				});
 			}),
+			actions.onPendingChange((keys) => (this.completing = keys)),
 			actions.onUndoChange((label, steps) => {
 				this.undoLabel = label;
 				this.undoSteps = steps;
@@ -117,6 +120,19 @@ export class ViewState {
 
 	dispose(): void {
 		for (const dispose of this.disposers) dispose();
+	}
+
+	private lastCheck = 0;
+
+	/**
+	 * On a phone, a checkbox tap that follows another within a third of a second is
+	 * ignored: the first tap's task has left and the next one has slid under the finger.
+	 * Records this tap when it is let through.
+	 */
+	tooSoonAfterCheck(now: number = Date.now()): boolean {
+		if (now - this.lastCheck < 300) return true;
+		this.lastCheck = now;
+		return false;
 	}
 
 	checkDate(): void {

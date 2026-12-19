@@ -320,6 +320,20 @@ export class TaskStore {
 		return out;
 	}
 
+	/** Whether Tasks still holds a task line that is not what the note says now. One query, nothing rebuilt. */
+	private tasksAreStale(contents: Map<string, string[]>): boolean {
+		const status = tasksStatus(this.app);
+		if (!status.ok) return false;
+		try {
+			return status.api.queryTasks('not done', this.queryPath()).some((t) => {
+				const lines = contents.get(t.path);
+				return lines !== undefined && lines[t.lineNumber] !== t.originalMarkdown.replace(/\r$/, '');
+			});
+		} catch {
+			return false;
+		}
+	}
+
 	/**
 	 * After a write, waits (briefly) until Tasks has re-read the files, so the
 	 * next action does not run against stale line numbers.
@@ -330,14 +344,11 @@ export class TaskStore {
 			const file = this.app.vault.getAbstractFileByPath(path);
 			if (file instanceof TFile) contents.set(path, splitDoc(await this.app.vault.read(file)).lines);
 		}
-		for (let attempt = 0; attempt < 40; attempt++) {
-			this.refresh();
-			const stale = this.snapshot.tasks.some((t) => {
-				const lines = contents.get(t.path);
-				return lines !== undefined && lines[t.line] !== t.raw;
-			});
-			if (!stale) return;
+		// Check cheaply whether Tasks has caught up, and rebuild everything once it has,
+		// rather than rebuilding every 50 ms: on a phone that rebuild is what freezes the list.
+		for (let attempt = 0; attempt < 40 && this.tasksAreStale(contents); attempt++) {
 			await new Promise((resolve) => window.setTimeout(resolve, 50));
 		}
+		this.refresh();
 	}
 }

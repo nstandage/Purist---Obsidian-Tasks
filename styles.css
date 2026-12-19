@@ -297,6 +297,51 @@
 .purist button.purist-check[data-priority='lowest'] {
 	border-style: dashed;
 }
+/* Tapped: the circle fills and pops at once and the text is struck through, until the row leaves. */
+.purist button.purist-check.is-completing,
+.purist-row.is-completing > button.purist-check {
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+	opacity: 1;
+	animation: purist-pop 220ms ease-out;
+}
+.purist-row.is-completing > button.purist-check::after,
+.purist button.purist-check.is-completing::after {
+	content: '';
+	display: block;
+	width: 5px;
+	height: 9px;
+	margin: 0 auto;
+	border: solid var(--text-on-accent);
+	border-width: 0 2px 2px 0;
+	transform: translateY(-1px) rotate(45deg);
+}
+.purist-row.is-completing > .purist-main > .purist-text {
+	color: var(--text-faint);
+	text-decoration: line-through;
+	transition: color 150ms ease-out;
+}
+.purist-nested-item button.purist-check.is-completing::after {
+	width: 4px;
+	height: 7px;
+}
+@keyframes purist-pop {
+	0% {
+		transform: scale(0.8);
+	}
+	60% {
+		transform: scale(1.2);
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.purist button.purist-check.is-completing,
+	.purist-row.is-completing > button.purist-check {
+		animation: none;
+	}
+}
 .purist-main {
 	flex: 1;
 	min-width: 0;
