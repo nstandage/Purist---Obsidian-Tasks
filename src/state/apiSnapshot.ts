@@ -55,6 +55,9 @@ export function taskJson(t: TaskItem, counts: ReturnType<typeof copyCounts>): Re
 		recurrence: t.recurrence || null,
 		tags: t.tags,
 		blocked: t.blocked,
+		parent: t.parentKey,
+		effectiveDue: t.effectiveDue,
+		effectiveStart: t.effectiveStart,
 		children: t.children.map((c) =>
 			c.kind === 'task'
 				? { kind: 'task', line: c.line, depth: c.depth, task: c.task.key }
@@ -71,13 +74,14 @@ function viewJson(content: Content): Record<string, unknown> {
 		sections: content.sections.map((s) => ({
 			key: s.key,
 			title: s.title,
-			projects: (s.projects ?? []).map((p) => p.path),
+			projects: (s.projects ?? []).map((p) => p.project.path),
 			rows: s.rows.map((r) => ({
 				task: r.task.key,
 				depth: r.depth,
 				dimmed: r.dimmed,
 				source: r.source,
-				nested: r.nested,
+				crumb: r.crumb,
+				subtasks: r.subtasks,
 				nestedOpen: r.nestedOpen,
 			})),
 		})),

@@ -36,11 +36,37 @@ The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then pr
 
 **Project settings.** Every project view has a row under the title for its **status**, **start** and **due** dates and **sequential**. Changing one writes the note's properties (`status`, `start`, `due`, `sequential` by default; the names are settings) and can be undone. Dates are blank unless you set them.
 
-Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. In the sidebar its name turns yellow when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start. Perspectives are Tasks queries, so they cannot include projects.
+Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. Its disclosure triangle opens a list of the project's open tasks; in a sequential project all are listed and all but the first are dimmed. In the sidebar its name turns yellow when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start (see Subtasks and inherited dates). Perspectives are Tasks queries, so they cannot include projects.
 
 **Missing headings.** A project note is laid out as actions, then notes, then everything else. When you add or move a task into a note that lacks the Actions heading, Purist creates it at the very top (below the properties), with the Notes heading under it, and leaves the rest of the note after them. Both headings are settings.
 
 Project status decides where a project shows up: `active`, `on-hold` (dimmed) and `ongoing` are listed in the sidebar and offered when you move a task; anything else (`completed`, `dropped`, `someday`…) is not. **`ongoing`** is for a project with no end, such as a channel or a business. It is listed like an active project and counts as active for "Only available", but is never flagged as stalled. Each status value is a setting, and the ongoing one can be left blank to turn it off. The older `ongoing: true` property still works the same way.
+
+### Subtasks and inherited dates
+
+A task is the parent of the open tasks indented under it, at any depth. A project note is the parent of the tasks at the top of it (tasks that only *link* to a project are not its children).
+
+**What a view lists**
+
+- A task a view matches is **not a row of its own** if any open ancestor is also in that view's results. It is listed under that ancestor instead.
+- A matched task whose parent is *not* in the results gets its own row, with the parent's name (a breadcrumb) in its details line.
+- A parent that is shown **always lists all its open descendants**, whether or not they match the view, and its notes.
+- Every task with subtasks or notes has a disclosure triangle, at every depth. They start **closed**, and the tabs remember what you open.
+
+**Completing and cancelling**
+
+- Completing a task completes every open task under it, in one transaction, so one ⌘Z brings all back. Cancelling does the same with cancelled tasks. Tasks under a task that is already done or cancelled are left alone. This applies to the API too, which never asks.
+- Purist asks only when there are open subtasks: "Complete “X” and 3 subtasks?" (Enter confirms, Esc cancels). With several tasks selected it asks once, with the total. **Confirm before closing subtasks** in settings turns the question off.
+- A **recurring** parent is completed together with what is under it. Its done lines stay where they were, and the next occurrence gets **unchecked copies of every task and note under it** (including subtasks you had already ticked or cancelled, so the checklist comes back whole), with their start, scheduled and due dates moved by the same number of days as the parent's. The copies lose their done and cancelled dates, ids and block links. This follows Tasks' own "new occurrence above/below" setting, and one undo takes it all back. A recurring subtask of a completed parent ends with it (no next occurrence).
+
+**Inherited dates** are worked out, never written to a note:
+
+- A task's *effective due* date is the earlier of its own and its parent's effective due date; its *effective start* is the later of its own and its parent's. A project's own `start` and `due` are the parent's dates for the tasks at the top of its note.
+- A date a task gets this way is shown in italics. If a task's own due date is *later* than its parent's, it shows an orange warning marker.
+- **Only available**, dimming, and the **Overdue/today** colours use the effective dates.
+- In **Upcoming** a task is placed by its effective due date. A child due the same day as its parent stays nested under it, and one due earlier appears on its own day (with its parent's name). A due project lists the tasks that inherit its date in its dropdown. Tasks whose only date is a project's that is on hold are left out with it.
+
+**Known limitation:** perspectives are Tasks queries, which see written dates only. A query such as `due before tomorrow` does not match a task that only inherits its due date.
 
 | Key | In a list |
 |---|---|
@@ -73,8 +99,8 @@ Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has 
 ### Process Inbox: titles, subtasks and notes
 
 - **The title is a text box.** The project search still has focus first; click the title to fix a typo. The new title is written into the line (dates, priority and the rest are left alone) when you **Move**, **Edit details** or **Add to new project**, and is used as the suggested name for **Turn into project**. Skip, Complete, Cancel and Delete ignore it. Enter in the title returns to the project search.
-- **Subtasks and notes under the task are listed beneath it.** They move with it, and are deleted with it. Complete and Cancel only change the task's own line.
-- **An open subtask is also a task in its own right,** so if its parent is skipped, completed or cancelled it comes up later as its own inbox item. A plain note on its own line (not under a task) is never shown or touched.
+- **Subtasks and notes under the task are listed beneath it.** They move with it, and are deleted with it. Complete and Cancel also close the subtasks (asking first if there are any), the same as elsewhere.
+- **An open subtask is also a task in its own right,** so if its parent is skipped it comes up later as its own inbox item. (Completing or cancelling the parent closes its subtasks too, so they do not.) A plain note on its own line (not under a task) is never shown or touched.
 
 ### Behaviour worth knowing
 

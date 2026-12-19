@@ -27,6 +27,8 @@ export interface PuristSettings extends VaultLayout {
 	 */
 	projectTemplateAcceptsAnswers: boolean;
 	showOnStartDay: boolean;
+	/** Ask before completing or cancelling a task that has open subtasks, which are closed with it. */
+	confirmSubtasks: boolean;
 	/** Tags nested under this one are listed in the sidebar. Blank hides the section. */
 	tagsParent: string;
 	keys: Bindings;
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	newProjectChoice: 'New Project template',
 	projectTemplateAcceptsAnswers: false,
 	showOnStartDay: false,
+	confirmSubtasks: true,
 	tagsParent: 'context',
 	keys: DEFAULT_BINDINGS,
 	perspectives: [],
@@ -101,6 +104,7 @@ export function loadSettings(saved: unknown): PuristSettings {
 		tagsParent: cleanTag(data.tagsParent ?? DEFAULT_SETTINGS.tagsParent),
 		excludedFolders: (data.excludedFolders ?? DEFAULT_SETTINGS.excludedFolders).map(cleanPath).filter(Boolean),
 		projectTemplateAcceptsAnswers: data.projectTemplateAcceptsAnswers === true,
+		confirmSubtasks: data.confirmSubtasks !== false,
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
 		keys: { ...DEFAULT_BINDINGS, ...data.keys },
 		perspectives: (data.perspectives ?? []).map(toPerspective),

@@ -1,6 +1,5 @@
 // Which tasks and projects each view shows, and how they are grouped.
 
-import { indentWidth } from './lines';
 import type { Day, GroupBy, Project, TaskItem, VaultLayout } from './types';
 
 export function inFolder(path: string, folder: string): boolean {
@@ -64,6 +63,11 @@ function dueProjects(projects: Iterable<Project>, layout: VaultLayout): Project[
 /**
  * Overdue, Today, Tomorrow, then one section per later day that has tasks or
  * projects due. A project is not a task, so Tasks cannot list it: Purist adds it.
+ *
+ * Tasks are placed by their effective due date. One whose effective due date equals
+ * its parent's is not placed: it is listed under the parent, or under its project when
+ * the project is due that day. An earlier one is placed on its own day. A task whose
+ * date comes only from a project that is not listed (on hold, say) is left out with it.
  */
 export function upcomingSections(
 	tasks: TaskItem[],
@@ -80,10 +84,26 @@ export function upcomingSections(
 		[tomorrow, []],
 	]);
 	const dayProjects = new Map<Day, Project[]>();
+	const all = [...projects];
+	const byPath = new Map(all.map((p) => [p.path, p]));
+	const due = dueProjects(all, layout);
+	const listed = new Set(due.map((p) => p.path));
+	const byKey = new Map(tasks.map((t) => [t.key, t]));
 	for (const task of tasks) {
 		if (isExcluded(task.path, layout)) continue;
-		let day = task.due;
-		if (!day && showOnStartDay) {
+		let day = task.effectiveDue;
+		if (day) {
+			const parent = task.parentKey ? byKey.get(task.parentKey) : undefined;
+			if (parent) {
+				if (parent.effectiveDue === day) continue;
+			} else {
+				const project = byPath.get(task.path);
+				if (project?.due === day) {
+					// Shown in the project's list when it is listed; otherwise it has no row to hide under.
+					if (listed.has(project.path) || task.due === null) continue;
+				}
+			}
+		} else if (showOnStartDay) {
 			// Shown on that one day only, so a past day never becomes overdue.
 			const other = [task.scheduled, task.start].find((d) => d && d >= today);
 			if (other) day = other;
@@ -92,18 +112,19 @@ export function upcomingSections(
 		if (day < today) overdue.push(task);
 		else days.set(day, [...(days.get(day) ?? []), task]);
 	}
-	for (const project of dueProjects(projects, layout)) {
-		const due = project.due as Day;
-		if (due < today) overdueProjects.push(project);
+	for (const project of due) {
+		const day = project.due as Day;
+		if (day < today) overdueProjects.push(project);
 		else {
-			if (!days.has(due)) days.set(due, []);
-			dayProjects.set(due, [...(dayProjects.get(due) ?? []), project]);
+			if (!days.has(day)) days.set(day, []);
+			dayProjects.set(day, [...(dayProjects.get(day) ?? []), project]);
 		}
 	}
 	const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { numeric: true });
+	const dueOf = (t: TaskItem) => t.effectiveDue ?? t.due ?? '';
 	const sections: Section[] = [];
 	if (overdue.length || overdueProjects.length) {
-		overdue.sort((a, b) => (a.due as string).localeCompare(b.due as string) || byPriority(a, b));
+		overdue.sort((a, b) => dueOf(a).localeCompare(dueOf(b)) || byPriority(a, b));
 		overdueProjects.sort((a, b) => (a.due as string).localeCompare(b.due as string) || byName(a, b));
 		sections.push({ key: 'overdue', title: 'Overdue', tasks: overdue, projects: overdueProjects });
 	}
@@ -214,8 +235,9 @@ function firstOpenLines(open: TaskItem[]): Map<string, number> {
 }
 
 /**
- * "Only available": no future start, not blocked, project active, and only the
- * first open task of a sequential project. Due today or overdue always shows.
+ * "Only available": no future start (own or inherited), not blocked, project active, and
+ * only the first open task of a sequential project, with what is under it. A task whose own
+ * due date is today or past always shows.
  */
 export function availableTasks(
 	selected: TaskItem[],
@@ -225,9 +247,10 @@ export function availableTasks(
 	layout: VaultLayout,
 ): TaskItem[] {
 	const first = firstOpenLines(allOpen);
+	const byKey = new Map(allOpen.map((t) => [t.key, t]));
 	return selected.filter((task) => {
 		if (task.due && task.due <= today) return true;
-		if (task.start && task.start > today) return false;
+		if (startsLater(task, today)) return false;
 		if (task.blocked) return false;
 		const project = projects.get(task.path);
 		if (!project) return true;
@@ -236,7 +259,14 @@ export function availableTasks(
 			return false;
 		}
 		if (hasNotStarted(project, today)) return false;
-		return !project.sequential || first.get(task.path) === task.line;
+		if (!project.sequential || first.get(task.path) === task.line) return true;
+		// What is under the first task is part of it, as the project view lists it.
+		const head = first.get(task.path);
+		for (let at = task.parentKey ? byKey.get(task.parentKey) : undefined, guard = 0; at && guard < 100; guard++) {
+			if (at.line === head && at.path === task.path) return true;
+			at = at.parentKey ? byKey.get(at.parentKey) : undefined;
+		}
+		return false;
 	});
 }
 
@@ -265,10 +295,13 @@ function labelsFor(
 	switch (groupBy) {
 		case 'dueDate':
 			return [
-				task.due ? { order: `0${task.due}`, title: dayTitle(task.due) } : { order: '1', title: 'No due date' },
+				task.effectiveDue
+					? { order: `0${task.effectiveDue}`, title: dayTitle(task.effectiveDue) }
+					: { order: '1', title: 'No due date' },
 			];
 		case 'dueStatus': {
-			const i = !task.due ? 3 : task.due < today ? 0 : task.due === today ? 1 : 2;
+			const due = task.effectiveDue;
+			const i = !due ? 3 : due < today ? 0 : due === today ? 1 : 2;
 			return [{ order: String(i), title: DUE_STATUS[i] as string }];
 		}
 		case 'project':
@@ -380,44 +413,39 @@ export function projectList(
 
 export interface ProjectTaskRow {
 	task: TaskItem;
-	depth: number;
 	/** Not available yet: waiting its turn in a sequential project, or its start date is ahead. */
 	dimmed: boolean;
 }
 
-/** Whether the task cannot be started yet. */
+/** Whether the task cannot be started yet: its own start date, or one it inherits, is ahead. */
 export function startsLater(task: TaskItem, today: Day): boolean {
-	return task.start !== null && task.start > today;
+	return task.effectiveStart !== null && task.effectiveStart > today;
 }
 
-/** Open tasks in the note in order, then open tasks elsewhere that link to it. */
+/**
+ * The tasks a project lists as rows of their own: the open tasks of its note that are not
+ * under another open task (those come with their parent), in note order; then open tasks
+ * elsewhere that link to it. In a sequential project every row but the first is dimmed.
+ */
 export function projectView(
 	open: TaskItem[],
 	project: Project,
 	layout: VaultLayout,
 	today: Day,
 ): { own: ProjectTaskRow[]; linked: ProjectTaskRow[] } {
-	const stack: number[] = [];
 	const own = open
-		.filter((t) => t.path === project.path)
+		.filter((t) => t.path === project.path && t.parentKey === null)
 		.sort((a, b) => a.line - b.line)
-		.map((task, index) => {
-			const width = indentWidth(task.raw);
-			while (stack.length && (stack[stack.length - 1] as number) >= width) stack.pop();
-			const depth = stack.length;
-			stack.push(width);
-			return {
-				task,
-				depth,
-				dimmed: (project.sequential && index > 0) || startsLater(task, today) || hasNotStarted(project, today),
-			};
-		});
+		.map((task, index) => ({
+			task,
+			dimmed: (project.sequential && index > 0) || startsLater(task, today) || hasNotStarted(project, today),
+		}));
 	const linked = open
 		.filter(
 			(t) => t.path !== project.path && t.linkedProjects.includes(project.path) && !isExcluded(t.path, layout),
 		)
 		.sort(byFileOrder)
-		.map((task) => ({ task, depth: 0, dimmed: startsLater(task, today) }));
+		.map((task) => ({ task, dimmed: startsLater(task, today) }));
 	return { own, linked };
 }
 

@@ -110,16 +110,28 @@
 		{:else}
 			{#each content.sections as section (section.key)}
 				{#if section.title}<h3>{section.title}</h3>{/if}
-				{#each section.projects ?? [] as project (project.path)}
-					<button
-						class="purist-project-due"
-						class:is-late={dueUrgency(project.due, view.today) === 'late'}
-						onclick={() => view.go({ type: 'project', path: project.path })}
-					>
-						<span use:icon={'folder'}></span>
-						<span class="purist-project-due-name">{project.name}</span>
-						<span class="purist-project-due-label">Project due</span>
-					</button>
+				{#each section.projects ?? [] as entry (entry.project.path)}
+					{@const project = entry.project}
+					<div class="purist-project-due" class:is-late={dueUrgency(project.due, view.today) === 'late'}>
+						<button
+							class="purist-project-due-toggle clickable-icon"
+							aria-expanded={entry.open}
+							aria-label={`${entry.open ? 'Hide' : 'Show'} the open tasks of ${project.name}`}
+							disabled={entry.count === 0}
+							use:icon={entry.open ? 'chevron-down' : 'chevron-right'}
+							onclick={() => view.toggleProject(project.path)}
+						></button>
+						<button class="purist-project-due-open" onclick={() => view.go({ type: 'project', path: project.path })}>
+							<span use:icon={'folder'}></span>
+							<span class="purist-project-due-name">{project.name}</span>
+							<span class="purist-project-due-label">
+								Project due{entry.count ? ` · ${entry.count} ${entry.count === 1 ? 'task' : 'tasks'}` : ''}
+							</span>
+						</button>
+					</div>
+					{#each entry.rows as row (row.key)}
+						<TaskRow {row} {view} {host} />
+					{/each}
 				{/each}
 				{#each section.rows as row (row.key)}
 					<TaskRow {row} {view} {host} />

@@ -34,6 +34,14 @@ export interface TaskItem extends TaskRef {
 	linkedProjects: string[];
 	/** Open subtasks and notes under this line, read from the note. Empty until the note has been read. */
 	children: ChildItem[];
+	/** Key of the nearest open task this one is nested under, or null. Set by `linkTasks`. */
+	parentKey: string | null;
+	/** The earlier of the task's own due date and its parent's effective due date. Computed, never written. */
+	effectiveDue: Day | null;
+	/** The later of the task's own start date and its parent's effective start date. Computed, never written. */
+	effectiveStart: Day | null;
+	/** The task's own due date is later than its parent's effective due date. */
+	dueConflict: boolean;
 }
 
 /** Something nested under a task. `depth` counts from the task's own children (0). */

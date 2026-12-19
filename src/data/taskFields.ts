@@ -8,6 +8,7 @@
 
 import { parseCheckbox } from './lines';
 import { ensureGlobalFilter, removeGlobalFilter, retitleLine } from './taskLine';
+import { addDays } from './selectors';
 import type { Day, TaskItem, TasksConfig } from './types';
 
 export const PRIORITIES = ['highest', 'high', 'medium', 'none', 'low', 'lowest'] as const;
@@ -414,4 +415,52 @@ export function readFields(raw: string, config: TasksConfig): Partial<Record<Kin
 export function descriptionOf(raw: string, config: TasksConfig): string | null {
 	const p = parse(raw, config);
 	return p ? removeGlobalFilter(p.head, config.globalFilter) : null;
+}
+
+/** Whole days from `from` to `to`. */
+export function daysBetween(from: Day, to: Day): number {
+	const at = (d: Day) => {
+		const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+		return Date.UTC(y, m - 1, day);
+	};
+	return Math.round((at(to) - at(from)) / 86_400_000);
+}
+
+/**
+ * How far a recurring task's dates moved: the change in its due date, or if it has none
+ * its scheduled date, or its start date. Zero when no date is on both lines.
+ */
+export function recurrenceShift(before: string, after: string, config: TasksConfig): number {
+	const a = readFields(before, config);
+	const b = readFields(after, config);
+	if (!a || !b) return 0;
+	for (const kind of ['due', 'scheduled', 'start'] as const) {
+		const was = a[kind];
+		const now = b[kind];
+		if (was && now && validDay(was) && validDay(now)) return daysBetween(was, now);
+	}
+	return 0;
+}
+
+/**
+ * A task line as a fresh copy under a new occurrence of its parent: unchecked, with no
+ * done or cancelled date, no id and no block link (a second copy of either would be
+ * ambiguous), and its start, scheduled and due dates moved by `days`. Everything else is
+ * left as written.
+ */
+export function copyForRecurrence(raw: string, days: number, config: TasksConfig): string {
+	const p = parse(raw, config);
+	if (!p) return raw;
+	p.box = '[ ]';
+	p.blockLink = '';
+	setField(p, 'done', null, config);
+	setField(p, 'cancelled', null, config);
+	setField(p, 'id', null, config);
+	if (days !== 0) {
+		for (const kind of ['start', 'scheduled', 'due'] as const) {
+			const at = p.tokens.find((t) => t.token.kind === kind);
+			if (at && validDay(at.token.value)) setField(p, kind, addDays(at.token.value, days), config);
+		}
+	}
+	return serialize(p);
 }

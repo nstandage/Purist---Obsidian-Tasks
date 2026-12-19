@@ -75,12 +75,16 @@ export function countChildren(children: ChildItem[]): { subtasks: number; notes:
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** "2 subtasks" and "1 note", whichever there are, in that order. */
-export function childParts(children: ChildItem[]): { kind: 'subtasks' | 'notes'; text: string }[] {
-	const { subtasks, notes } = countChildren(children);
+export function countParts(subtasks: number, notes: number): { kind: 'subtasks' | 'notes'; text: string }[] {
 	const parts: { kind: 'subtasks' | 'notes'; text: string }[] = [];
 	if (subtasks) parts.push({ kind: 'subtasks', text: plural(subtasks, 'subtask') });
 	if (notes) parts.push({ kind: 'notes', text: plural(notes, 'note') });
 	return parts;
+}
+
+export function childParts(children: ChildItem[]): { kind: 'subtasks' | 'notes'; text: string }[] {
+	const { subtasks, notes } = countChildren(children);
+	return countParts(subtasks, notes);
 }
 
 /** "2 subtasks · 1 note" */

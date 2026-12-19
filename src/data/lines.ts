@@ -44,7 +44,7 @@ function isBlank(line: string): boolean {
 
 const FENCE = /^(`{3,}|~{3,})/;
 
-function fenceOf(line: string): string | null {
+export function fenceOf(line: string): string | null {
 	return FENCE.exec(line.slice(linePrefix(line).length))?.[1] ?? null;
 }
 

@@ -60,7 +60,7 @@ export function fakeToggle(line: string): string {
 export function task(overrides: Partial<TaskItem> & { path?: string; line?: number } = {}): TaskItem {
 	const path = overrides.path ?? '6. Lists/Inbox.md';
 	const line = overrides.line ?? 0;
-	return {
+	const base: TaskItem = {
 		key: `${path}:${line}`,
 		path,
 		line,
@@ -79,6 +79,16 @@ export function task(overrides: Partial<TaskItem> & { path?: string; line?: numb
 		blocked: false,
 		linkedProjects: [],
 		children: [],
+		parentKey: null,
+		effectiveDue: null,
+		effectiveStart: null,
+		dueConflict: false,
 		...overrides,
+	};
+	// Without a parent, the effective dates are the task's own.
+	return {
+		...base,
+		effectiveDue: overrides.effectiveDue === undefined ? base.due : overrides.effectiveDue,
+		effectiveStart: overrides.effectiveStart === undefined ? base.start : overrides.effectiveStart,
 	};
 }

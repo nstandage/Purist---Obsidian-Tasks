@@ -83,43 +83,6 @@ describe('describing children', () => {
 	});
 });
 
-describe('closing a task in a project view', () => {
-	const path = '4. Projects/P.md';
-	const child = (line: number, raw: string, extra: Partial<TaskItem> = {}) => task({ path, line, raw, ...extra });
-	const grand = child(2, '\t\t- [ ] #task grand');
-	const sub = child(1, '\t- [ ] #task sub', { children: [{ kind: 'task', line: 2, depth: 0, task: grand }] });
-	const sibling = child(3, '- [ ] #task sibling');
-	const parent = child(0, '- [ ] #task parent', {
-		children: [
-			{ kind: 'task', line: 1, depth: 0, task: sub },
-			{ kind: 'task', line: 2, depth: 1, task: grand },
-		],
-	});
-	const lines = (isNestedOpen?: (t: TaskItem, d: boolean) => boolean) =>
-		buildContent({
-			route: { type: 'project', path },
-			tasks: [parent, sub, grand, sibling],
-			projects: new Map([[path, { path, name: 'P', status: 'active', area: null, parentPath: null, sequential: false, ongoing: false, start: null, due: null }]]),
-			config,
-			settings: loadSettings({}),
-			today: TODAY,
-			runQuery: () => ({ tasks: [], error: null }),
-			...(isNestedOpen ? { isNestedOpen } : {}),
-		}).sections.flatMap((s) => s.rows.map((r) => r.task.line));
-
-	it('shows every subtask row by default', () => {
-		expect(lines()).toEqual([0, 1, 2, 3]);
-	});
-
-	it('hides the subtask rows under a closed task but not the next one', () => {
-		expect(lines((t) => t !== parent)).toEqual([0, 3]);
-	});
-
-	it('hides only what is under a closed subtask', () => {
-		expect(lines((t) => t !== sub)).toEqual([0, 1, 3]);
-	});
-});
-
 describe('childParts', () => {
 	it('lists subtasks before notes, each only when there are some', () => {
 		const t = { kind: 'task' } as never;

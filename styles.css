@@ -466,6 +466,22 @@
 .purist-date.is-today {
 	color: var(--color-yellow);
 }
+/* A date taken from what the task is part of, not written on it. */
+.purist-date.is-inherited {
+	font-style: italic;
+}
+.purist-date.is-warning {
+	color: var(--color-orange);
+}
+.purist-crumb {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-1);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .purist button.purist-more {
 	flex-shrink: 0;
 	visibility: hidden;
@@ -514,26 +530,42 @@
 }
 
 /* A project listed among tasks in Upcoming */
-.purist button.purist-project-due {
+.purist-project-due {
 	display: flex;
+	align-items: center;
+	gap: var(--size-2-1);
+	width: 100%;
+	padding-left: var(--size-2-1);
+}
+.purist-project-due:hover {
+	background: var(--background-modifier-hover);
+}
+.purist button.purist-project-due-toggle {
+	flex-shrink: 0;
+}
+.purist button.purist-project-due-open {
+	display: flex;
+	flex: 1;
+	min-width: 0;
 	align-items: center;
 	justify-content: flex-start;
 	gap: var(--size-4-2);
-	width: 100%;
 	height: auto;
-	padding: var(--size-2-3);
+	padding: var(--size-2-3) var(--size-2-3) var(--size-2-3) 0;
 	background: transparent;
 	box-shadow: none;
 	text-align: left;
 	cursor: pointer;
 }
-.purist button.purist-project-due:hover {
-	background: var(--background-modifier-hover);
-}
 .purist-project-due svg {
 	width: 18px;
 	height: 18px;
 	color: var(--text-accent);
+}
+.purist button.purist-project-due-toggle svg {
+	width: 16px;
+	height: 16px;
+	color: var(--text-faint);
 }
 .purist-project-due-name {
 	font-weight: var(--font-semibold);

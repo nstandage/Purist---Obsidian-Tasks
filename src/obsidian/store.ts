@@ -6,6 +6,7 @@ import { parseDay, type PuristSettings } from '../data/settings';
 import { isProjectNote } from '../data/selectors';
 import { removeGlobalFilter } from '../data/taskLine';
 import { childrenOf } from '../data/children';
+import { linkTasks } from '../data/tree';
 import { splitDoc } from '../data/lines';
 import { linkName, scalar } from '../data/properties';
 import { DEFAULT_TASKS_CONFIG, isOpen, type Day, type Project, type TaskItem, type TasksConfig } from '../data/types';
@@ -126,7 +127,8 @@ export class TaskStore {
 					.queryTasks('not done', path)
 					.filter((t) => isOpen(t.status.type))
 					.map((t) => this.toItem(t, projects, blocked, config));
-				this.attachChildren(tasks, config);
+				const unread = this.attachChildren(tasks, config);
+				linkTasks(tasks, projects, unread);
 				const indexing = tasks.length === 0 && this.cacheState !== '' && this.cacheState !== 'Warm';
 				next = { problem: null, indexing, tasks, projects, config };
 			} catch (error) {
@@ -138,8 +140,12 @@ export class TaskStore {
 		for (const listener of this.listeners) listener(next);
 	}
 
-	/** Fills in each task's subtasks and notes from the note's lines, reading notes it has not seen yet. */
-	private attachChildren(tasks: TaskItem[], config: TasksConfig): void {
+	/**
+	 * Fills in each task's subtasks and notes from the note's lines, reading notes it has not seen yet.
+	 * Returns the notes whose tasks could not be given their children yet.
+	 */
+	private attachChildren(tasks: TaskItem[], config: TasksConfig): Set<string> {
+		const waiting = new Set<string>();
 		const byPath = new Map<string, TaskItem[]>();
 		for (const task of tasks) byPath.set(task.path, [...(byPath.get(task.path) ?? []), task]);
 		const unread: string[] = [];
@@ -148,6 +154,7 @@ export class TaskStore {
 			const cached = this.noteLines.get(path);
 			if (!(file instanceof TFile)) continue;
 			if (!cached || cached.mtime !== file.stat.mtime) {
+				waiting.add(path);
 				if (!this.reading.has(path)) unread.push(path);
 				continue;
 			}
@@ -156,11 +163,12 @@ export class TaskStore {
 				// A task that moved since the note was read is left without children rather than given the wrong ones.
 				if (cached.lines[task.line] === task.raw) {
 					task.children = childrenOf(cached.lines, task.line, (line) => atLine.get(line), config);
-				}
+				} else waiting.add(path);
 			}
 		}
 		for (const path of this.noteLines.keys()) if (!byPath.has(path)) this.noteLines.delete(path);
 		if (unread.length) void this.readNotes(unread);
+		return waiting;
 	}
 
 	private async readNotes(paths: string[]): Promise<void> {
@@ -214,6 +222,10 @@ export class TaskStore {
 			blocked: blocked.has(key),
 			linkedProjects,
 			children: [],
+			parentKey: null,
+			effectiveDue: day(t.due),
+			effectiveStart: day(t.start),
+			dueConflict: false,
 		};
 	}
 

@@ -77,14 +77,14 @@ class PromptModal extends Modal {
 
 	constructor(
 		app: App,
-		private readonly options: { title: string; message?: string; value?: string; confirm: string },
+		private readonly options: { title: string; message?: string; value?: string; confirm: string; dismiss?: string },
 		private readonly done: (value: string | null) => void,
 	) {
 		super(app);
 	}
 
 	override onOpen(): void {
-		const { title, message, value, confirm } = this.options;
+		const { title, message, value, confirm, dismiss } = this.options;
 		this.titleEl.setText(title);
 		if (message) this.contentEl.createEl('p', { text: message });
 		let input: HTMLInputElement | null = null;
@@ -103,8 +103,16 @@ class PromptModal extends Modal {
 				}
 			});
 		}
+		// A question with no text box is answered with the keyboard: Enter confirms, Esc (the modal's own) dismisses.
+		if (!input) {
+			this.scope.register([], 'Enter', (event) => {
+				if (event.isComposing) return;
+				accept();
+				return false;
+			});
+		}
 		new Setting(this.contentEl)
-			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b) => b.setButtonText(dismiss ?? 'Cancel').onClick(() => this.close()))
 			.addButton((b) => b.setButtonText(confirm).setCta().onClick(accept));
 		window.setTimeout(() => {
 			input?.focus();
@@ -125,8 +133,18 @@ export function promptForName(app: App, value: string): Promise<string | null> {
 	);
 }
 
-export function confirmAction(app: App, title: string, message: string, confirm: string): Promise<boolean> {
+export function confirmAction(
+	app: App,
+	title: string,
+	message: string,
+	confirm: string,
+	dismiss?: string,
+): Promise<boolean> {
 	return new Promise((resolve) =>
-		new PromptModal(app, { title, message, confirm }, (value) => resolve(value !== null)).open(),
+		new PromptModal(
+			app,
+			{ title, message, confirm, ...(dismiss ? { dismiss } : {}) },
+			(value) => resolve(value !== null),
+		).open(),
 	);
 }

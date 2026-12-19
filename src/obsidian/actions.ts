@@ -14,6 +14,7 @@ import {
 	replaceTask,
 	setProjectProperty,
 } from '../data/operations';
+import { subtasksOf } from '../data/cascade';
 import { isLive } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import { yamlText } from '../data/lines';
@@ -123,14 +124,44 @@ export class Actions {
 		return tasks.length === 1 ? label : `${label} ${tasks.length} tasks`;
 	}
 
-	complete(tasks: TaskRef[]): Promise<boolean> {
+	/**
+	 * What closing these tasks takes along: the open tasks under them, as the list knows them.
+	 * With a confirmation turned on, asks first (only when there are any). False means stop.
+	 */
+	private async confirmSubtasks(
+		verb: 'Complete' | 'Cancel',
+		tasks: TaskRef[],
+	): Promise<{ go: boolean; subtasks: TaskRef[] }> {
+		const subtasks = subtasksOf(this.store.snapshot.tasks, tasks);
+		if (!subtasks.length || !this.settings().confirmSubtasks) return { go: true, subtasks };
+		const named = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+		const first = this.store.snapshot.tasks.find((t) => t.path === tasks[0]?.path && t.line === tasks[0]?.line);
+		const what = tasks.length === 1 && first ? `“${first.text}”` : named(tasks.length, 'task');
+		const question = `${verb} ${what} and ${named(subtasks.length, 'subtask')}?`;
+		const go = await confirmAction(
+			this.app,
+			question,
+			verb === 'Complete'
+				? 'They are all marked done together. Undo brings them back.'
+				: 'They are all cancelled together. Undo brings them back.',
+			verb === 'Complete' ? 'Complete' : 'Cancel tasks',
+			verb === 'Complete' ? 'Cancel' : 'Go back',
+		);
+		return { go, subtasks };
+	}
+
+	async complete(tasks: TaskRef[]): Promise<boolean> {
 		const api = this.api();
-		if (!api || !tasks.length) return Promise.resolve(false);
+		if (!api || !tasks.length) return false;
+		// Nothing is awaited before the claim unless a question has to be asked, so a tap shows at once.
+		const { go, subtasks } = await this.confirmSubtasks('Complete', tasks);
+		if (!go) return false;
 		// A second tap on a task already being completed does nothing.
 		const fresh = this.claim(tasks);
-		if (!fresh.length) return Promise.resolve(false);
+		if (!fresh.length) return false;
+		const under = this.claim(subtasks);
 		return this.write(
-			this.count('Complete', fresh),
+			this.count('Complete', [...fresh, ...under]),
 			() =>
 				completeTasks(
 					this.vault,
@@ -138,18 +169,21 @@ export class Actions {
 					(line, path) => api.executeToggleTaskDoneCommand(line, path),
 					this.store.snapshot.config,
 				),
-			fresh,
+			[...fresh, ...under],
 		);
 	}
 
-	cancel(tasks: TaskRef[]): Promise<boolean> {
-		if (!tasks.length) return Promise.resolve(false);
+	async cancel(tasks: TaskRef[]): Promise<boolean> {
+		if (!tasks.length) return false;
+		const { go, subtasks } = await this.confirmSubtasks('Cancel', tasks);
+		if (!go) return false;
 		const fresh = this.claim(tasks);
-		if (!fresh.length) return Promise.resolve(false);
+		if (!fresh.length) return false;
+		const under = this.claim(subtasks);
 		return this.write(
-			this.count('Cancel', fresh),
+			this.count('Cancel', [...fresh, ...under]),
 			() => cancelTasks(this.vault, fresh, this.store.snapshot.config, moment().format('YYYY-MM-DD')),
-			fresh,
+			[...fresh, ...under],
 		);
 	}
 

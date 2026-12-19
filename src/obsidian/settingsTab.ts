@@ -70,6 +70,19 @@ export class PuristSettingTab extends PluginSettingTab {
 					: 'Tasks has no global filter, so every checkbox is a task.',
 			);
 
+		heading('Subtasks');
+		new Setting(containerEl)
+			.setName('Confirm before closing subtasks')
+			.setDesc(
+				'Completing or cancelling a task also completes or cancels every open task under it. When on, Purist asks first, but only if there are any. Undo brings them all back.',
+			)
+			.addToggle((t) =>
+				t.setValue(this.settings.confirmSubtasks).onChange((value) => {
+					this.settings.confirmSubtasks = value;
+					this.save();
+				}),
+			);
+
 		heading('Vault');
 		this.text('Projects folder', 'Notes in this folder are projects.', 'projectsFolder');
 		this.text('Inbox file', 'New tasks go here unless added inside a project.', 'inboxFile');

@@ -5,13 +5,16 @@ import {
 	appendUnderHeading,
 	blockEnd,
 	dedent,
+	fenceOf,
 	linePrefix,
 	parseCheckbox,
 	setFrontmatterValue,
 	splitDoc,
 	type Splice,
 } from './lines';
-import { cancelLine, ensureGlobalFilter, statusTypeOf } from './taskLine';
+import { isOpenTaskLine, openDescendantLines } from './cascade';
+import { copyForRecurrence, recurrenceShift } from './taskFields';
+import { cancelLine, ensureGlobalFilter, isTaskLine, statusTypeOf } from './taskLine';
 import { ConflictError, runTransaction, type FileChange, type Step, type VaultPort } from './transaction';
 import type { Day, TaskRef, TasksConfig, VaultLayout } from './types';
 
@@ -65,27 +68,142 @@ export function completedLines(ref: TaskRef, toggle: Toggle, config: TasksConfig
 	throw new Error('Tasks could not complete this task. Check its status settings.');
 }
 
+export interface CascadeOptions {
+	/** Also close the open tasks under each task, in the same transaction. On unless turned off. */
+	cascade?: boolean;
+}
+
+/** Whether `line` is a task Tasks counts, with an open status. */
+const isOpenLine = (line: string, config: TasksConfig) => isOpenTaskLine(line, config);
+
+interface Group {
+	root: TaskRef;
+	/** Open tasks under the root, as lines of the note. */
+	under: number[];
+}
+
+/**
+ * Each selected task with the open tasks under it. A selected task that is itself under
+ * another selected one is part of that group, so no line is written twice.
+ */
+function groupsIn(lines: string[], refs: TaskRef[], config: TasksConfig, cascade: boolean): Group[] {
+	const groups: Group[] = [];
+	const covered = new Set<number>();
+	for (const ref of [...refs].sort((a, b) => a.line - b.line)) {
+		verify(lines, ref);
+		if (covered.has(ref.line)) continue;
+		const under = cascade ? openDescendantLines(lines, ref.line, config) : [];
+		for (const line of under) covered.add(line);
+		groups.push({ root: ref, under });
+	}
+	return groups;
+}
+
+const here = (path: string, lines: string[], line: number): TaskRef => ({ path, line, raw: lines[line] as string });
+
+/** What a completed task under a completed parent leaves behind: its done line, never a next occurrence. */
+function closedSubtask(ref: TaskRef, toggle: Toggle, config: TasksConfig): string[] {
+	return completedLines(ref, toggle, config).filter((l) => !isOpenLine(l, config));
+}
+
+/**
+ * The note's lines for a recurring parent that was completed together with what is under
+ * it: the parent's done line, its tasks and notes all done; and the next occurrence, followed
+ * by an unchecked copy of every task and note under the parent, their dates moved as far as the
+ * parent's. Which of the two comes first follows the order Tasks returned.
+ */
+function recurringBlock(
+	block: string[],
+	under: Set<number>,
+	result: string[],
+	ref: TaskRef,
+	toggle: Toggle,
+	config: TasksConfig,
+): string[] {
+	const next = result.findIndex((l) => isOpenLine(l, config));
+	const fresh = result[next] as string;
+	const done = result.filter((_, i) => i !== next);
+	const shift = recurrenceShift(ref.raw, fresh, config);
+	const body = block.slice(1);
+	let fence: string | null = null;
+	const copies = body.map((line) => {
+		if (fence) {
+			if (fenceOf(line)?.startsWith(fence)) fence = null;
+			return line;
+		}
+		fence = fenceOf(line);
+		return isTaskLine(line, config) ? copyForRecurrence(line, shift, config) : line;
+	});
+	const closed = body.flatMap((line, i) =>
+		under.has(ref.line + 1 + i) ? closedSubtask({ path: ref.path, line: ref.line + 1 + i, raw: line }, toggle, config) : [line],
+	);
+	return next === 0 ? [fresh, ...copies, ...done, ...closed] : [...done, ...closed, fresh, ...copies];
+}
+
+/**
+ * Completes tasks, and (unless `cascade` is off) every open task under them, in one
+ * transaction, so one undo restores all. A recurring task that has anything under it
+ * is replaced as a whole block: its done lines stay where they were, and the next
+ * occurrence gets unchecked copies of what was under it.
+ */
 export function completeTasks(
 	vault: VaultPort,
 	tasks: TaskRef[],
 	toggle: Toggle,
 	config: TasksConfig,
+	options: CascadeOptions = {},
 ): Promise<FileChange[]> {
-	return runTransaction(
-		vault,
-		replaceLines(tasks, (ref) => completedLines(ref, toggle, config)),
-	);
+	const cascade = options.cascade !== false;
+	const steps: Step[] = [...byPath(tasks)].map(([path, refs]) => ({
+		path,
+		plan(lines) {
+			const splices: Splice[] = [];
+			for (const { root, under } of groupsIn(lines, refs, config, cascade)) {
+				const result = completedLines(root, toggle, config);
+				const reopened = result.filter((l) => isOpenLine(l, config)).length === 1 && result.length === 2;
+				const end = blockEnd(lines, root.line);
+				// Anything under a recurring parent (ticked subtasks, notes) belongs to this occurrence and is copied to the next.
+				if (reopened && cascade && end > root.line + 1) {
+					splices.push({
+						start: root.line,
+						remove: end - root.line,
+						insert: recurringBlock(lines.slice(root.line, end), new Set(under), result, root, toggle, config),
+					});
+					continue;
+				}
+				splices.push({ start: root.line, remove: 1, insert: result });
+				for (const line of under) {
+					splices.push({ start: line, remove: 1, insert: closedSubtask(here(path, lines, line), toggle, config) });
+				}
+			}
+			return splices;
+		},
+	}));
+	return runTransaction(vault, steps);
 }
 
+/** Cancels tasks, and (unless `cascade` is off) every open task under them, in one transaction. */
 export function cancelTasks(
 	vault: VaultPort,
 	tasks: TaskRef[],
 	config: TasksConfig,
 	today: Day,
+	options: CascadeOptions = {},
 ): Promise<FileChange[]> {
+	const cascade = options.cascade !== false;
 	return runTransaction(
 		vault,
-		replaceLines(tasks, (ref) => [cancelLine(ref.raw, config, today)]),
+		[...byPath(tasks)].map(([path, refs]) => ({
+			path,
+			plan: (lines: string[]) =>
+				groupsIn(lines, refs, config, cascade).flatMap(({ root, under }) =>
+					[root.line, ...under].map((line) => ({
+						start: line,
+						remove: 1,
+						insert: [cancelLine(lines[line] as string, config, today)],
+					})),
+				),
+		})),
 	);
 }
 

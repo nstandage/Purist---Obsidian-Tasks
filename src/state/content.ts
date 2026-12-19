@@ -1,6 +1,8 @@
 // Turns a snapshot into what the current view lists. No UI or Obsidian here.
 
+import { notesOnly } from '../data/children';
 import { noteName } from '../data/display';
+import { ancestorsOf, buildTree, topLevel } from '../data/tree';
 import {
 	availableTasks,
 	groupTasks,
@@ -13,7 +15,7 @@ import {
 	type Section,
 } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
-import type { Day, Perspective, Project, TaskItem, TasksConfig } from '../data/types';
+import type { ChildItem, Day, Perspective, Project, TaskItem, TasksConfig } from '../data/types';
 
 export type Route =
 	| { type: 'inbox' }
@@ -23,24 +25,39 @@ export type Route =
 	| { type: 'project'; path: string };
 
 export interface Row {
-	/** Unique per listed row; a task grouped by tag can appear twice. */
+	/** Unique per listed row. A task can be listed twice (in two groups, or on its own day and under its parent), so a nested row's key includes the rows above it. */
 	key: string;
 	path: string;
 	line: number;
 	raw: string;
 	task: TaskItem;
+	/** 0 for a row of its own; one more for each open task above it that it is listed under. */
 	depth: number;
 	dimmed: boolean;
 	source: string | null;
-	/** Which of the task's nested items to list under it: all, or only notes (subtasks are rows of their own). */
-	nested: 'all' | 'notes';
-	/** Whether nested items start out shown. A person's own choice for a task overrides this. */
+	/** The open tasks it sits under, outermost first, when it is a row of its own although its parent is not shown. */
+	crumb: string | null;
+	/** How many open subtasks sit directly under it. */
+	subtasks: number;
+	/** Its own notes (not those of its subtasks), listed under it while it is open. */
+	notes: ChildItem[];
+	/** Whether its subtasks and notes are shown. Closed unless a person opened them. */
 	nestedOpen: boolean;
+}
+
+/** A project due on a day, and its open tasks. */
+export interface ProjectEntry {
+	project: Project;
+	/** The project's open tasks as rows; empty while it is closed. */
+	rows: Row[];
+	/** How many open tasks the project's note has. */
+	count: number;
+	open: boolean;
 }
 
 export interface Content {
 	title: string;
-	sections: { key: string; title: string; rows: Row[]; projects?: Project[] }[];
+	sections: { key: string; title: string; rows: Row[]; projects?: ProjectEntry[] }[];
 	empty: string;
 	error: string | null;
 	project: Project | null;
@@ -55,32 +72,20 @@ export interface ContentInput {
 	settings: PuristSettings;
 	today: Day;
 	runQuery: (query: string) => { tasks: TaskItem[]; error: string | null };
-	/** Whether a task's nested items are shown, given what the view does by default. Closing a project task hides its subtask rows. */
+	/** Whether a task's subtasks and notes are shown, given what the view does by default. */
 	isNestedOpen?: (task: TaskItem, byDefault: boolean) => boolean;
+	/** The same for anything else that opens, such as a project's list of tasks in Upcoming. */
+	isKeyOpen?: (key: string, byDefault: boolean) => boolean;
 }
 
-function makeRow(task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}): Row {
-	return {
-		key: `${section}|${task.key}`,
-		path: task.path,
-		line: task.line,
-		raw: task.raw,
-		task,
-		depth: 0,
-		dimmed: false,
-		source,
-		nested: 'all',
-		nestedOpen: false,
-		...extra,
-	};
-}
+/** The key under which the open state of a project's list in Upcoming is remembered. */
+export const projectOpenKey = (path: string): string => `project|${path}`;
 
 export function buildContent(input: ContentInput): Content {
 	const { route, tasks, projects, config, settings, today } = input;
 	const isNestedOpen = input.isNestedOpen ?? ((_task: TaskItem, byDefault: boolean) => byDefault);
-	/** Every list greys out tasks that cannot be started yet; a view may dim more. */
-	const row = (task: TaskItem, section: string, source: string | null, extra: Partial<Row> = {}) =>
-		makeRow(task, section, source, { dimmed: startsLater(task, today), ...extra });
+	const isKeyOpen = input.isKeyOpen ?? ((_key: string, byDefault: boolean) => byDefault);
+	const tree = buildTree(tasks);
 	const base: Content = {
 		title: '',
 		sections: [],
@@ -89,14 +94,64 @@ export function buildContent(input: ContentInput): Content {
 		project: null,
 		perspective: null,
 	};
-	const listed = (sections: Section[], source: (task: TaskItem) => string | null, extra: Partial<Row> = {}) =>
-		sections.map((s) => ({
+
+	/**
+	 * A row for each task, then (for a task that is open) rows for everything under it,
+	 * at every depth. A shown parent lists all its open descendants, whether or not they
+	 * matched the view.
+	 */
+	const rowsFor = (
+		list: { task: TaskItem; dimmed?: boolean }[],
+		keyPrefix: string,
+		source: (task: TaskItem) => string | null,
+		sectionTitle = '',
+	): Row[] => {
+		const out: Row[] = [];
+		const visit = (task: TaskItem, depth: number, key: string, dimmedAbove: boolean, top: boolean) => {
+			const kids = tree.kids.get(task.key) ?? [];
+			const notes = notesOnly(task.children);
+			const open = (kids.length > 0 || notes.length > 0) && isNestedOpen(task, false);
+			const dimmed = dimmedAbove || startsLater(task, today);
+			const where = top ? source(task) : null;
+			out.push({
+				key,
+				path: task.path,
+				line: task.line,
+				raw: task.raw,
+				task,
+				depth,
+				dimmed,
+				// A source that only repeats the section heading is noise.
+				source: where === sectionTitle ? null : where,
+				crumb: top ? crumbOf(task) : null,
+				subtasks: kids.length,
+				notes,
+				nestedOpen: open,
+			});
+			if (open) for (const kid of kids) visit(kid, depth + 1, `${key}>${kid.key}`, dimmed, false);
+		};
+		for (const item of list) visit(item.task, 0, `${keyPrefix}|${item.task.key}`, item.dimmed ?? false, true);
+		return out;
+	};
+	const crumbOf = (task: TaskItem): string | null => {
+		const above = ancestorsOf(task, tree);
+		return above.length ? above.reverse().map((a) => a.text).join(' › ') : null;
+	};
+
+	/** Sections of tasks that are rows of their own: a task under another task of the same result is listed under it. */
+	const listed = (sections: Section[], source: (task: TaskItem) => string | null) => {
+		const top = new Set(topLevel(sections.flatMap((s) => s.tasks), tree).map((t) => t.key));
+		return sections.map((s) => ({
 			key: s.key,
 			title: s.title,
-			// A source that only repeats the section heading is noise.
-			rows: s.tasks.map((t) => row(t, s.key, source(t) === s.title ? null : source(t), extra)),
-			projects: s.projects ?? [],
+			rows: rowsFor(
+				s.tasks.filter((t) => top.has(t.key)).map((task) => ({ task })),
+				s.key,
+				source,
+				s.title,
+			),
 		}));
+	};
 	/** The project, or the note a task lives in. */
 	const home = (task: TaskItem) => projects.get(task.path)?.name ?? noteName(task.path);
 
@@ -115,12 +170,35 @@ export function buildContent(input: ContentInput): Content {
 		case 'upcoming': {
 			const sections = upcomingSections(tasks, today, settings, settings.showOnStartDay, projects.values());
 			const any = sections.some((s) => s.tasks.length || s.projects?.length);
+			const openByPath = new Map<string, TaskItem[]>();
+			for (const t of tasks) openByPath.set(t.path, [...(openByPath.get(t.path) ?? []), t]);
 			return {
 				...base,
 				title: 'Upcoming',
 				empty: 'Nothing due.',
-				// Upcoming is what you act on today, so what is nested under a task starts out shown.
-				sections: any ? listed(sections, home, { nestedOpen: true }) : [],
+				// Placement has already decided which tasks stand on their own: one under a parent due the same day is not placed.
+				sections: any
+					? sections.map((s) => ({
+							key: s.key,
+							title: s.title,
+							rows: rowsFor(
+								s.tasks.map((task) => ({ task })),
+								s.key,
+								home,
+								s.title,
+							),
+							projects: (s.projects ?? []).map((project): ProjectEntry => {
+								const open = isKeyOpen(projectOpenKey(project.path), false);
+								const own = projectView(openByPath.get(project.path) ?? [], project, settings, today).own;
+								return {
+									project,
+									open,
+									count: openByPath.get(project.path)?.length ?? 0,
+									rows: open ? rowsFor(own, `${s.key}|${projectOpenKey(project.path)}`, () => null) : [],
+								};
+							}),
+						}))
+					: [],
 			};
 		}
 		case 'perspective': {
@@ -135,10 +213,7 @@ export function buildContent(input: ContentInput): Content {
 				title: perspective.name,
 				perspective,
 				error: result.error,
-				sections: listed(
-					groupTasks(matches, perspective.groupBy, projects, today, config.globalFilter),
-					home,
-				),
+				sections: listed(groupTasks(matches, perspective.groupBy, projects, today, config.globalFilter), home),
 			};
 		}
 		case 'tag': {
@@ -155,28 +230,16 @@ export function buildContent(input: ContentInput): Content {
 			if (!project) return { ...base, title: noteName(route.path), empty: 'This project note no longer exists.' };
 			const view = projectView(tasks, project, settings, today);
 			const sections: Content['sections'] = [];
-			// A closed task hides the subtask rows under it, as well as its notes.
-			let hideBelow: number | null = null;
-			const shown = view.own.filter((r) => {
-				if (hideBelow !== null && r.depth > hideBelow) return false;
-				hideBelow = null;
-				if (r.task.children.some((c) => c.kind === 'task') && !isNestedOpen(r.task, true)) hideBelow = r.depth;
-				return true;
-			});
-			if (shown.length) {
-				sections.push({
-					key: 'own',
-					title: '',
-					rows: shown.map((r) => row(r.task, 'own', null, { depth: r.depth, dimmed: r.dimmed, nested: 'notes', nestedOpen: true })),
-				});
+			if (view.own.length) {
+				sections.push({ key: 'own', title: '', rows: rowsFor(view.own, 'own', () => null) });
 			}
-			if (view.linked.length) {
+			const linkedTop = new Set(topLevel(view.linked.map((r) => r.task), tree).map((t) => t.key));
+			const linked = view.linked.filter((r) => linkedTop.has(r.task.key));
+			if (linked.length) {
 				sections.push({
 					key: 'linked',
 					title: 'Linked from elsewhere',
-					rows: view.linked.map((r) =>
-						row(r.task, 'linked', noteName(r.task.path), { dimmed: r.dimmed }),
-					),
+					rows: rowsFor(linked, 'linked', (t) => noteName(t.path)),
 				});
 			}
 			return { ...base, title: project.name, project, sections };

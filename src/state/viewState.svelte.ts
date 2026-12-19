@@ -2,14 +2,13 @@
 
 import type { ListAction } from '../data/keys';
 import { resolveFavorites } from '../data/favorites';
-import { notesOnly } from '../data/children';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
 import { dueCounts, inboxTasks, nestedTags, projectList } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
-import type { ChildItem, Day, Favorite, TaskItem } from '../data/types';
+import type { Day, Favorite, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
 import type { Snapshot, TaskStore } from '../obsidian/store';
-import { buildContent, type Content, type Route, type Row } from './content';
+import { buildContent, projectOpenKey, type Content, type Route, type Row } from './content';
 
 function localToday(): Day {
 	const now = new Date();
@@ -68,7 +67,8 @@ export class ViewState {
 			isNestedOpen: (task, byDefault) => this.isNestedOpen(task, byDefault),
 		}),
 	);
-	rows: Row[] = $derived(this.content.sections.flatMap((s) => s.rows));
+	/** Every listed row in order: a section's project lists come before its tasks. */
+	rows: Row[] = $derived(this.content.sections.flatMap((s) => [...(s.projects ?? []).flatMap((p) => p.rows), ...s.rows]));
 
 	areas = $derived(projectList(this.snapshot.projects, this.snapshot.tasks, this.settings, this.today));
 	tags = $derived(nestedTags(this.snapshot.tasks, this.settings.tagsParent, this.settings));
@@ -150,39 +150,36 @@ export class ViewState {
 		return `${task.path}|${task.raw}`;
 	}
 
-	/** The nested items to list under a row. */
-	nestedItems(row: Row): ChildItem[] {
-		return row.nested === 'notes' ? notesOnly(row.task.children) : row.task.children;
-	}
-
-	/** What every nested item of a task counts as for the chip. A project row lists its subtasks as rows, so they are not in `nestedItems`. */
-	allNested(row: Row): ChildItem[] {
-		return row.task.children;
-	}
-
-	isNestedOpen(task: TaskItem, byDefault: boolean): boolean {
-		const key = this.childKey(task);
+	/** Whether the thing remembered under `key` is open, given what a view does by default. */
+	isOpen(key: string, byDefault: boolean): boolean {
 		if (this.childToggles.open.includes(key)) return true;
 		if (this.childToggles.closed.includes(key)) return false;
 		return byDefault;
 	}
 
-	nestedOpen(row: Row): boolean {
-		return this.isNestedOpen(row.task, row.nestedOpen);
+	isNestedOpen(task: TaskItem, byDefault: boolean): boolean {
+		return this.isOpen(this.childKey(task), byDefault);
 	}
 
-	toggleNested(row: Row): void {
-		const key = this.childKey(row.task);
-		const open = !this.nestedOpen(row);
+	/** Opens or closes `key`. Only a choice that differs from the default is remembered. */
+	toggleKey(key: string, byDefault = false): void {
+		const open = !this.isOpen(key, byDefault);
 		const without = (list: string[]) => list.filter((k) => k !== key);
 		const add = (list: string[]) => [...without(list), key].slice(-MAX_TOGGLES);
-		// Only a choice that differs from the default needs remembering.
-		const differs = open !== row.nestedOpen;
+		const differs = open !== byDefault;
 		this.childToggles = {
 			open: open && differs ? add(this.childToggles.open) : without(this.childToggles.open),
 			closed: !open && differs ? add(this.childToggles.closed) : without(this.childToggles.closed),
 		};
 		this.onLayoutChange();
+	}
+
+	toggleNested(row: Row): void {
+		this.toggleKey(this.childKey(row.task));
+	}
+
+	toggleProject(path: string): void {
+		this.toggleKey(projectOpenKey(path));
 	}
 
 	toggleSection(id: string): void {

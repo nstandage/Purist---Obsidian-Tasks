@@ -191,22 +191,20 @@ describe('project list and view', () => {
 		expect(groups[0]!.rows[0]).toMatchObject({ onHold: true, stalled: false });
 	});
 
-	it('shows tasks in note order with depth, dimming, and linked tasks', () => {
+	it('lists the tasks that are not under another open task, in note order, dimming all but the first of a sequential project', () => {
 		const p = project('P', { sequential: true });
 		const open = [
-			task({ path: p.path, line: 5, raw: '\t\t- [ ] c' }),
+			task({ path: p.path, line: 5, raw: '\t\t- [ ] c', parentKey: `${p.path}:4` }),
 			task({ path: p.path, line: 3, raw: '- [ ] a' }),
-			task({ path: p.path, line: 4, raw: '\t- [ ] b' }),
+			task({ path: p.path, line: 4, raw: '\t- [ ] b', parentKey: `${p.path}:3` }),
 			task({ path: p.path, line: 6, raw: '- [ ] d' }),
 			task({ path: '1. Journals/j.md', linkedProjects: [p.path] }),
 			task({ path: 'Templates/t.md', linkedProjects: [p.path] }),
 		];
 		const view = projectView(open, p, layout, '2026-12-15');
-		expect(view.own.map((r) => [r.task.line, r.depth, r.dimmed])).toEqual([
-			[3, 0, false],
-			[4, 1, true],
-			[5, 2, true],
-			[6, 0, true],
+		expect(view.own.map((r) => [r.task.line, r.dimmed])).toEqual([
+			[3, false],
+			[6, true],
 		]);
 		expect(view.linked.map((r) => r.task.path)).toEqual(['1. Journals/j.md']);
 	});

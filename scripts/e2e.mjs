@@ -241,14 +241,139 @@ try {
 	await nav('ZZ E2E Project');
 	const view = await run(`return [...document.querySelectorAll('.purist-row')].map(r => [r.querySelector('.purist-text').innerText.trim(), r.classList.contains('is-dimmed'), r.style.getPropertyValue('--purist-depth')])`);
 	check(
-		'project view: order, indent, sequential dimming, linked task last',
-		view.length === 4 &&
+		'project view: top-level tasks, subtasks closed, sequential dimming, linked task last',
+		view.length === 3 &&
 			view[0][0] === 'e2e first action' && view[0][1] === false &&
-			view[1][2] === '1' && view[1][1] === true &&
-			view[3][0].startsWith('e2e charlie'),
+			view[1][0] === 'e2e water plants' && view[1][1] === true &&
+			view[2][0].startsWith('e2e charlie'),
 		JSON.stringify(view),
 	);
+	await run(`document.querySelector('.purist-nested-toggle').click()`);
+	await sleep(300);
+	const withSubtask = await run(`return [...document.querySelectorAll('.purist-row')].map(r => [r.querySelector('.purist-text').innerText.trim(), r.classList.contains('is-dimmed'), r.style.getPropertyValue('--purist-depth')])`);
+	check(
+		'opening a task lists its subtask as a row under it',
+		withSubtask.length === 4 && withSubtask[1][0] === 'e2e nested action' && withSubtask[1][2] === '1' && withSubtask[1][1] === false,
+		JSON.stringify(withSubtask),
+	);
+	await run(`document.querySelector('.purist-nested-toggle').click()`);
+	await sleep(300);
 	await shot('02-project');
+
+	// --- Completing a parent completes what is under it
+	const CASCADE = '4. Projects/ZZ E2E Cascade.md';
+	const cascadeNote = [
+		'---',
+		'status: active',
+		'---',
+		'## Actions',
+		'- [ ] #task e2e cascade parent',
+		'\t- [ ] #task e2e cascade child',
+		'\t\t- [ ] #task e2e cascade grandchild',
+		'',
+		'## Ideas & Notes',
+		'',
+	].join('\n');
+	await write(CASCADE, cascadeNote);
+	await until(`app.plugins.plugins.purist.store.snapshot.tasks.filter(t => t.path === ${JSON.stringify(CASCADE)}).length === 3`);
+	await sleep(600);
+	await nav('ZZ E2E Cascade');
+	await select('e2e cascade parent');
+	await press('Space');
+	const asked = await until(`document.querySelector('.modal-container .modal-title')?.innerText`);
+	check('completing a parent asks first, with the subtask count', /“e2e cascade parent” and 2 subtasks\?/.test(asked ?? ''), String(asked));
+	await press('Escape');
+	await sleep(400);
+	check('Esc cancels and writes nothing', (await read(CASCADE)) === cascadeNote, await read(CASCADE));
+	await select('e2e cascade parent');
+	await press('Space');
+	await until(`document.querySelector('.modal-container .modal-title')?.innerText`);
+	await press('Enter');
+	await sleep(1200);
+	const closed = await read(CASCADE);
+	check(
+		'Enter completes the parent and every subtask together',
+		(closed.match(/\[x\] #task e2e cascade/g) ?? []).length === 3 && !closed.includes('[ ] #task'),
+		closed,
+	);
+	await press('z', 'meta');
+	await sleep(900);
+	check('one undo restores them all', (await read(CASCADE)) === cascadeNote, await read(CASCADE));
+	await closeModals();
+	await remove(CASCADE);
+	await sleep(500);
+	await nav('ZZ E2E Project');
+
+	// --- A recurring parent: its subtasks are completed and copied under the next occurrence (both Tasks orders)
+	const RECUR = '4. Projects/ZZ E2E Recurring.md';
+	const recurNote = [
+		'---',
+		'status: active',
+		'---',
+		'## Actions',
+		'- [ ] #task e2e review 🔁 every week 📅 2026-12-01',
+		'\t- a note under it',
+		'\t- [ ] #task e2e open step 🛫 2026-11-28 📅 2026-12-01',
+		'\t- [x] #task e2e done step ✅ 2026-11-30',
+		'',
+		'## Ideas & Notes',
+		'',
+	].join('\n');
+	const tasksData = '.obsidian/plugins/obsidian-tasks-plugin/data.json';
+	const tasksSettings = await read(tasksData);
+	const setNextLine = (on) =>
+		run(`const f = ${JSON.stringify(tasksData)}; const d = JSON.parse(await app.vault.adapter.read(f)); d.recurrenceOnNextLine = ${on};
+			await app.vault.adapter.write(f, JSON.stringify(d, null, 2)); await app.plugins.plugins['obsidian-tasks-plugin'].loadSettings();`);
+	const dayOf = (line) => /📅 (\d{4}-\d{2}-\d{2})/.exec(line)?.[1];
+	const plus = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+	try {
+		for (const onNextLine of [false, true]) {
+			await setNextLine(onNextLine);
+			await write(RECUR, recurNote);
+			await until(`app.plugins.plugins.purist.store.snapshot.tasks.filter(t => t.path === ${JSON.stringify(RECUR)}).length === 2`);
+			await sleep(600);
+			await nav('ZZ E2E Recurring');
+			await select('e2e review');
+			await press('Space');
+			await until(`document.querySelector('.modal-container .modal-title')?.innerText`);
+			await press('Enter');
+			await sleep(1500);
+			const out = (await read(RECUR)).split('\n');
+			const open = out.findIndex((l) => /^- \[ \] #task e2e review/.test(l));
+			const done = out.findIndex((l) => /^- \[x\] #task e2e review/.test(l));
+			const fresh = out[open] ?? '';
+			const shift = fresh && dayOf(fresh) ? Math.round((Date.parse(dayOf(fresh)) - Date.parse('2026-12-01')) / 86400000) : NaN;
+			const label = onNextLine ? 'new occurrence below' : 'new occurrence above';
+			check(`recurring parent, ${label}: done block and new occurrence are in the order Tasks chose`, open >= 0 && done >= 0 && (onNextLine ? done < open : open < done), out.join('\n'));
+			const after = out.slice(open + 1, open + 4);
+			check(
+				`recurring parent, ${label}: the new occurrence gets unchecked copies, dates moved with it`,
+				shift > 0 &&
+					after[0] === '\t- a note under it' &&
+					after[1] === `\t- [ ] #task e2e open step 🛫 ${plus('2026-11-28', shift)} 📅 ${plus('2026-12-01', shift)}` &&
+					after[2] === '\t- [ ] #task e2e done step',
+				out.join('\n'),
+			);
+			const closedLines = out.slice(done + 1, done + 4);
+			check(
+				`recurring parent, ${label}: the old block is completed in place`,
+				closedLines[0] === '\t- a note under it' &&
+					/^\t- \[x\] #task e2e open step .* ✅ /.test(closedLines[1] ?? '') &&
+					closedLines[2] === '\t- [x] #task e2e done step ✅ 2026-11-30',
+				out.join('\n'),
+			);
+			await press('z', 'meta');
+			await sleep(900);
+			check(`recurring parent, ${label}: one undo restores the note exactly`, (await read(RECUR)) === recurNote, await read(RECUR));
+			await closeModals();
+			await remove(RECUR);
+			await sleep(500);
+		}
+	} finally {
+		await run(`await app.vault.adapter.write(${JSON.stringify(tasksData)}, ${JSON.stringify(tasksSettings)}); await app.plugins.plugins['obsidian-tasks-plugin'].loadSettings();`);
+		await remove(RECUR);
+	}
+	await nav('ZZ E2E Project');
 
 	// --- Recurring complete
 	await select('e2e water plants');
