@@ -206,20 +206,29 @@ export class PuristView extends ItemView {
 		if (!state) return;
 		const tasks = state.selectedTasks();
 		if (!tasks.length) return;
-		const menu = new Menu();
+		// A native menu can only show plain text, which would drop the dimmed shortcuts.
+		const menu = new Menu().setUseNativeMenu(false);
 		const keys = this.plugin.settings.keys;
-		const add = (action: ListAction, icon: string, title: string = LIST_ACTIONS[action]) =>
+		// The name on the left and its key, dimmed, on the right, so a glance finds either.
+		const add = (action: ListAction, icon: string, warning = false) =>
 			menu.addItem((item) => {
 				const hint = Platform.isMobile ? '' : displayBinding(keys[action], isApple());
-				item.setTitle(hint ? `${title}  ${hint}` : title)
+				const title = createFragment((f) => {
+					const row = f.createSpan({ cls: 'purist-menu-title' });
+					row.createSpan({ text: LIST_ACTIONS[action] });
+					if (hint) row.createSpan({ cls: 'purist-menu-hint', text: hint });
+				});
+				item.setTitle(title)
 					.setIcon(icon)
+					.setWarning(warning)
 					.onClick(() => state.perform(action));
 			});
+		// Groups: do something with it, change it, go to it, get rid of it.
 		add('complete', 'check');
 		add('move', 'folder-input');
 		if (tasks.length === 1) {
+			menu.addSeparator();
 			add('edit', 'pencil');
-			add('jump', 'arrow-up-right');
 			if (this.plugin.actions.canCreateProjects) {
 				menu.addItem((item) =>
 					item
@@ -228,10 +237,13 @@ export class PuristView extends ItemView {
 						.onClick(() => void this.plugin.actions.taskToProject(tasks[0]!)),
 				);
 			}
+			menu.addSeparator();
+			add('jump', 'arrow-up-right');
+			if (state.projectFor(tasks[0]!)) add('jumpProject', 'folder-open');
 		}
 		menu.addSeparator();
 		add('cancel', 'x');
-		add('delete', 'trash');
+		add('delete', 'trash', true);
 		menu.showAtMouseEvent(event);
 	}
 }

@@ -273,7 +273,8 @@ export function availableTasks(
 const PRIORITY_NAMES = ['Highest', 'High', 'Medium', 'No priority', 'Low', 'Lowest'];
 const DUE_STATUS = ['Overdue', 'Today', 'Later', 'No due date'];
 
-function projectOf(task: TaskItem, projects: Map<string, Project>): Project | undefined {
+/** The project a task belongs to: its own note, or the first project it links to. */
+export function projectOf(task: TaskItem, projects: Map<string, Project>): Project | undefined {
 	return projects.get(task.path) ?? projects.get(task.linkedProjects[0] ?? '');
 }
 

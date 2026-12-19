@@ -710,3 +710,18 @@
 .purist-conflict {
 	color: var(--text-error);
 }
+
+.purist-menu-title {
+	display: flex;
+	align-items: baseline;
+	/* Wide enough that the name and its key never sit next to each other. */
+	min-width: 16em;
+	gap: var(--size-4-8);
+}
+.purist-menu-hint {
+	margin-left: auto;
+	color: var(--text-faint);
+	opacity: 0.8;
+	font-size: var(--font-ui-smaller);
+	letter-spacing: 0.05em;
+}

@@ -10,10 +10,11 @@ export const LIST_ACTIONS = {
 	move: 'Move to project',
 	cancel: 'Cancel task',
 	delete: 'Delete task',
-	edit: 'Edit in Tasks',
+	edit: 'Edit',
 	undo: 'Undo',
 	add: 'Add task',
 	jump: 'Jump to note',
+	jumpProject: 'Jump to project',
 } as const;
 
 export const PROCESS_ACTIONS = {
@@ -45,6 +46,7 @@ export const DEFAULT_BINDINGS: Bindings = {
 	undo: 'Mod+Z',
 	add: 'N',
 	jump: 'O',
+	jumpProject: 'Shift+O',
 	processMove: 'Enter',
 	processEditMove: 'Mod+Enter',
 	processNewProject: 'Mod+Shift+P',

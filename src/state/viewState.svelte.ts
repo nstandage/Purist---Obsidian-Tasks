@@ -1,9 +1,10 @@
 // What one Purist tab is looking at and what is selected in it.
 
+import { Notice } from 'obsidian';
 import type { ListAction } from '../data/keys';
 import { resolveFavorites } from '../data/favorites';
 import { click, EMPTY_SELECTION, only, reselect, step, type Selection } from '../data/selection';
-import { dueCounts, inboxTasks, nestedTags, projectList } from '../data/selectors';
+import { dueCounts, inboxTasks, nestedTags, projectList, projectOf } from '../data/selectors';
 import type { PuristSettings } from '../data/settings';
 import type { Day, Favorite, TaskItem } from '../data/types';
 import type { Actions } from '../obsidian/actions';
@@ -238,6 +239,18 @@ export class ViewState {
 		);
 	}
 
+	/** The project a task belongs to, or undefined when it has none. */
+	projectFor(task: TaskItem) {
+		return projectOf(task, this.snapshot.projects);
+	}
+
+	/** Opens the task's project in Purist. */
+	jumpToProject(task: TaskItem): void {
+		const project = this.projectFor(task);
+		if (project) this.go({ type: 'project', path: project.path });
+		else new Notice('Purist: this task is not in a project.');
+	}
+
 	perform(action: ListAction): void {
 		const tasks = this.selectedTasks();
 		const first = tasks[0];
@@ -267,6 +280,9 @@ export class ViewState {
 				return void this.actions.add(this.content.project);
 			case 'jump':
 				if (first) void this.actions.jump(first);
+				return;
+			case 'jumpProject':
+				if (first) this.jumpToProject(first);
 				return;
 		}
 	}
