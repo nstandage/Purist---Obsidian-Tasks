@@ -190,10 +190,10 @@ npm run build && npm run test-vault && node scripts/e2e.mjs
 
 `e2e.mjs` drives the real Tasks, QuickAdd and Templater with real key events. It expects a project template that asks for status then area, `## Actions` and `## Ideas & Notes` headings, and the default Purist settings.
 
-To throw the copy away, quit the test Obsidian and delete both folders (they hold a full copy of your notes and are git-ignored):
+To throw the copy away, quit the test Obsidian and delete these folders (the first two hold a full copy of your notes and are git-ignored):
 
 ```bash
-rm -rf test-vault .obsidian-test-profile
+rm -rf test-vault .obsidian-test-profile ~/.purist-test-home
 ```
 
 ## Spike results (December 2026; Tasks 8.7.0, QuickAdd 2.21.0, Templater 2.27.0)
