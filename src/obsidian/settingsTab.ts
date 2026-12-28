@@ -106,7 +106,7 @@ export class PuristSettingTab extends PluginSettingTab {
 		this.text('Notes heading', 'Where notes go when a task becomes a project.', 'notesHeading');
 
 		heading('Project properties');
-		for (const key of ['status', 'area', 'parent', 'sequential', 'ongoing', 'start', 'due'] as const) {
+		for (const key of ['status', 'area', 'parent', 'sequential', 'ongoing', 'start', 'due', 'order'] as const) {
 			new Setting(containerEl).setName(`${key[0]!.toUpperCase()}${key.slice(1)} property`).addText((t) =>
 				t.setValue(this.settings.properties[key]).onChange((value) => {
 					this.settings.properties[key] = value.trim();
@@ -121,6 +121,15 @@ export class PuristSettingTab extends PluginSettingTab {
 			'Status value of a project with no end, such as a channel or a business. It is listed like an active project but is never flagged as stalled. Leave blank to turn it off.',
 			'ongoingStatus',
 		);
+		new Setting(containerEl)
+			.setName('Someday statuses')
+			.setDesc('Comma separated. These projects are not listed, but a connected app can still add or move tasks to them.')
+			.addText((t) =>
+				t.setValue(this.settings.somedayStatuses.join(', ')).onChange((value) => {
+					this.settings.somedayStatuses = value.split(',').map((s) => s.trim()).filter(Boolean);
+					this.save();
+				}),
+			);
 		this.text(
 			'New project choice',
 			'Name of the QuickAdd choice that creates a project. Leave blank to disable project creation.',

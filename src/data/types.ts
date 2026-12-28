@@ -61,6 +61,10 @@ export interface Project {
 	/** Start and due dates from the note's properties. Tasks cannot see these, so Purist reads them itself. */
 	start: Day | null;
 	due: Day | null;
+	/** Place among its siblings, or null. */
+	order?: number | null;
+	/** The area property as written, such as `[[Hubs/Work|Work]]`. */
+	areaRaw?: string | null;
 }
 
 export type GroupBy =
@@ -99,6 +103,8 @@ export interface VaultLayout {
 	onHoldStatus: string;
 	/** Status of a project with no end: listed, available, and never stalled. Blank turns it off. */
 	ongoingStatus: string;
+	/** Statuses of projects kept for later: not listed, but tasks can be added or moved to them through the API. */
+	somedayStatuses: string[];
 }
 
 /** What Purist reads from the Tasks plugin's own settings. */

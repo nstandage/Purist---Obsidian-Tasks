@@ -1,22 +1,62 @@
-// PuristApi: every operation the server can ask for, with no UI. Milestone 0
-// has only the reads needed to prove the connection.
+// PuristApi: every operation a connected app can ask for, with no UI.
 
-import type { App } from 'obsidian';
+import { Platform, type App, type ViewState, type WorkspaceLeaf } from 'obsidian';
 import { ApiError } from '../data/apiTypes';
 import { ChangeHistory } from '../data/changeHistory';
 import type { WriteQueue } from '../data/writeQueue';
 import { ApiPerspectives } from '../state/apiPerspectives';
+import { ApiProjects } from '../state/apiProjects';
 import { ApiWriter } from '../state/apiWrites';
 import { ObsidianVault } from './vaultPort';
 import { ProjectAnswers, type ProjectAnswersValue } from '../data/projectAnswers';
 import { createProjectOrThrow, ProjectError } from './projectCreator';
 import { normalizePath } from 'obsidian';
-import { buildSnapshot } from '../state/apiSnapshot';
+import { cleanFavorites } from '../data/favorites';
+import { buildSnapshot, settingsJson } from '../state/apiSnapshot';
 import type { PuristSettings } from '../data/settings';
 import type { TaskStore } from './store';
 import { pluginById, TASKS_ID, tasksStatus } from './tasksPlugin';
 
 type Handler = (params: unknown, device: string) => Promise<unknown> | unknown;
+
+/** Every tag in the vault, with its `#`. Not in Obsidian's types. */
+function allTags(app: App): string[] {
+	const cache = app.metadataCache as unknown as { getTags?: () => Record<string, number> };
+	return Object.keys(cache.getTags?.() ?? {});
+}
+
+declare const require: (name: string) => unknown;
+
+function focusObsidian(): void {
+	const electron = require('electron') as { remote?: { app: { focus(o: { steal: boolean }): void }; getCurrentWindow(): { isMinimized(): boolean; restore(): void; show(): void } } };
+	const window = electron.remote?.getCurrentWindow();
+	if (window?.isMinimized()) window.restore();
+	window?.show();
+	electron.remote?.app.focus({ steal: true });
+}
+
+/**
+ * A QuickAdd choice can be set to open the note it makes. Someone may be reading or writing in Obsidian
+ * while an app creates a project, so what was open is shown again afterwards.
+ */
+function rememberView(app: App): () => Promise<void> {
+	const all = () => {
+		const leaves: WorkspaceLeaf[] = [];
+		app.workspace.iterateRootLeaves((leaf) => void leaves.push(leaf));
+		return leaves;
+	};
+	const active = app.workspace.getMostRecentLeaf();
+	const before = new Map(all().map((leaf) => [leaf, { state: leaf.getViewState(), place: leaf.getEphemeralState() as unknown }]));
+	const file = (state: ViewState) => `${state.type} ${String(state.state?.file ?? '')}`;
+	return async () => {
+		for (const leaf of all()) {
+			const old = before.get(leaf);
+			if (!old) leaf.detach();
+			else if (file(leaf.getViewState()) !== file(old.state)) await leaf.setViewState(old.state, old.place);
+		}
+		if (active && before.has(active) && app.workspace.getMostRecentLeaf() !== active) app.workspace.setActiveLeaf(active, { focus: false });
+	};
+}
 
 function localToday(): string {
 	const d = new Date();
@@ -25,7 +65,7 @@ function localToday(): string {
 }
 
 export class PuristApi {
-	/** The last 50 changes made through the API. Separate from the UI's undo steps. */
+	/** The last 200 changes made through the API. Separate from the UI's undo steps. */
 	readonly history = new ChangeHistory();
 	/** Answers the project template asks for, only while a project is being made. */
 	private readonly answers = new ProjectAnswers();
@@ -38,28 +78,41 @@ export class PuristApi {
 		private readonly store: TaskStore,
 		private readonly settings: () => PuristSettings,
 		private readonly version: string,
-		queue: WriteQueue,
-		saveSettings: () => Promise<void>,
+		private readonly queue: WriteQueue,
+		private readonly saveSettings: () => Promise<void>,
+		private readonly openNote: (path: string, line?: number) => Promise<void>,
 	) {
-		this.writer = new ApiWriter({
-			vault: new ObsidianVault(app),
+		const vault = new ObsidianVault(app);
+		const shared = {
+			vault,
 			queue,
 			history: this.history,
 			fresh: async () => {
 				const snap = await store.readFresh();
 				return { tasks: snap.tasks, projects: snap.projects, config: snap.config };
 			},
-			settle: (paths) => store.settle(paths),
+			settle: (paths: string[]) => store.settle(paths),
+			settings,
+			projectCreationProblem: () => this.projectCreationProblem(),
+			createProject: (name: string, answers: ProjectAnswersValue) => this.createProject(name, answers),
+		};
+		const projects = new ApiProjects({
+			...shared,
+			rename: (from, to) => vault.renameWithLinks(from, to),
+			trash: (path) => vault.trashNote(path),
+			existing: (path) => vault.existing(path),
+			linkText: (path, from) => vault.linkText(path, from),
+		});
+		this.writer = new ApiWriter({
+			...shared,
+			indent: () => vault.indent(),
 			toggle: () => {
 				const status = tasksStatus(app);
 				if (!status.ok) throw new ApiError('obsidian_unavailable', status.problem);
 				return (line, path) => status.api.executeToggleTaskDoneCommand(line, path);
 			},
-			settings,
 			today: localToday,
-			projectCreationProblem: () => this.projectCreationProblem(),
-			createProject: (name, answers) => this.createProject(name, answers),
-		});
+		}, projects);
 		this.perspectives = new ApiPerspectives({
 			settings,
 			save: saveSettings,
@@ -78,6 +131,15 @@ export class PuristApi {
 			'tasks.move': (p, d) => this.writer.move(p, d),
 			'tasks.toProject': (p, d) => this.writer.toProject(p, d),
 			'tasks.delete': (p, d) => this.writer.delete(p, d),
+			'tasks.uncomplete': (p, d) => this.writer.uncomplete(p, d),
+			'tasks.uncancel': (p, d) => this.writer.uncancel(p, d),
+			'lists.headings': (p) => this.writer.headings(p),
+			'lists.append': (p, d) => this.writer.append(p, d),
+			'projects.create': (p, d) => projects.create(p, d),
+			'projects.update': (p, d) => projects.update(p, d),
+			'projects.rename': (p, d) => projects.rename(p, d),
+			'favorites.set': (p) => this.setFavorites(p),
+			'ui.open': (p) => this.open(p),
 			'changes.undo': (p) => this.writer.undo(p),
 			'perspectives.preview': (p) => this.perspectives.preview(p),
 			'perspectives.create': (p) => this.perspectives.create(p),
@@ -111,6 +173,7 @@ export class PuristApi {
 		const folder = settings.projectsFolder.replace(/^\/+|\/+$/g, '');
 		const expected = normalizePath(`${folder}/${name}.md`);
 		this.answers.put(expected, answers);
+		const putBack = rememberView(this.app);
 		try {
 			return (await createProjectOrThrow(this.app, settings, name, { timeoutMs: 30_000 })).path;
 		} catch (error) {
@@ -125,7 +188,30 @@ export class PuristApi {
 			throw new ApiError(code, note && code === 'project_setup_failed' ? `${message} The note “${note}” was created and left in place.` : message, note ? { note } : null);
 		} finally {
 			this.answers.clear(expected);
+			await putBack().catch((error) => console.error('Purist: could not go back to the note that was open', error));
 		}
+	}
+
+	/** Replaces the sidebar's favorites, in order. Kept in settings, so undo does not cover it. */
+	private setFavorites(params: unknown): Promise<unknown> {
+		const list = (params as { favorites?: unknown } | null)?.favorites;
+		const favorites = cleanFavorites(list);
+		if (!Array.isArray(list) || favorites.length !== list.length) throw new ApiError('bad_request', 'favorites must be a list of different projects, tags and perspectives.');
+		return this.queue.run(async () => {
+			this.settings().favorites = favorites;
+			await this.saveSettings();
+			return { changeId: null, label: 'Change favorites', task: null, message: null };
+		});
+	}
+
+	/** Shows a note in Obsidian, at a line if one is given, and brings Obsidian to the front. */
+	private async open(params: unknown): Promise<unknown> {
+		const { path, line } = (params ?? {}) as { path?: unknown; line?: unknown };
+		if (typeof path !== 'string' || (line !== undefined && line !== null && !Number.isInteger(line))) throw new ApiError('bad_request', 'path is required.');
+		if (!this.app.vault.getAbstractFileByPath(path)) throw new ApiError('not_found', 'That note no longer exists.');
+		await this.openNote(path, typeof line === 'number' ? line : undefined);
+		if (Platform.isDesktopApp) focusObsidian();
+		return { opened: path };
 	}
 
 	/** Whether this version of Purist has the method. */
@@ -143,10 +229,11 @@ export class PuristApi {
 		const tasks = tasksStatus(this.app);
 		const plugin = pluginById(this.app, TASKS_ID);
 		return {
-			purist: { version: this.version },
+			purist: { version: this.version, methods: Object.keys(this.handlers) },
 			tasks: { version: plugin?.manifest.version ?? null, ok: tasks.ok, problem: tasks.ok ? null : tasks.problem },
 			indexing: this.store.snapshot.indexing,
 			today: localToday(),
+			settings: settingsJson(this.settings()),
 		};
 	}
 
@@ -160,6 +247,8 @@ export class PuristApi {
 			settings: this.settings(),
 			today: localToday(),
 			runQuery: (query) => this.store.runQuery(query),
+			allTags: allTags(this.app),
+			projectCreationProblem: this.projectCreationProblem(),
 		});
 	}
 }

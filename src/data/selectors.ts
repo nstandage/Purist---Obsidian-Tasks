@@ -1,5 +1,6 @@
 // Which tasks and projects each view shows, and how they are grouped.
 
+import { compareProjects } from './projectOrder';
 import type { Day, GroupBy, Project, TaskItem, VaultLayout } from './types';
 
 export function inFolder(path: string, folder: string): boolean {
@@ -183,6 +184,18 @@ export function isLive(project: Project, layout: VaultLayout): boolean {
 		hasStatus(project, layout.onHoldStatus) ||
 		hasStatus(project, layout.ongoingStatus)
 	);
+}
+
+/** Where a project stands: listed as live or on hold, kept for later, or anything else (finished, dropped, no status). */
+export function projectKind(project: Project, layout: VaultLayout): 'live' | 'onHold' | 'someday' | 'other' {
+	if (hasStatus(project, layout.onHoldStatus)) return 'onHold';
+	if (isLive(project, layout)) return 'live';
+	return project.status !== '' && layout.somedayStatuses.includes(project.status) ? 'someday' : 'other';
+}
+
+/** Projects the API may add or move tasks to: the listed ones, and those kept for later. */
+export function isDestination(project: Project, layout: VaultLayout): boolean {
+	return projectKind(project, layout) !== 'other';
 }
 
 /**
@@ -387,7 +400,7 @@ export function projectList(
 	const names = [...areas.keys()].sort((a, b) => Number(a === '') - Number(b === '') || compare(a, b));
 
 	return names.map((name) => {
-		const members = (areas.get(name) as Project[]).sort((a, b) => compare(a.name, b.name));
+		const members = (areas.get(name) as Project[]).sort(compareProjects);
 		const paths = new Set(members.map((p) => p.path));
 		const rows: ProjectRow[] = [];
 		const seen = new Set<string>();
@@ -492,6 +505,18 @@ export function nestedTags(tasks: TaskItem[], parent: string, layout: VaultLayou
 	const entries = [...found.values()];
 	for (const entry of entries) entry.count = tasksWithTag(tasks, entry.tag, layout).length;
 	return entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** Every distinct tag nested under `parent`, whether or not a task has it now. */
+export function nestedTagNames(tags: Iterable<string>, parent: string): string[] {
+	const prefix = tagPrefix(parent);
+	if (prefix === '#/') return [];
+	const found = new Map<string, string>();
+	for (const tag of tags) {
+		const lower = tag.toLowerCase();
+		if (lower.startsWith(prefix) && lower.length > prefix.length && !found.has(lower)) found.set(lower, tag);
+	}
+	return [...found.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
 /** The tag without its parent, for a title. */

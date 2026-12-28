@@ -56,10 +56,10 @@ describe('buildSnapshot', () => {
 	it('has the documented top-level shape', () => {
 		const s = make() as Record<string, any>;
 		expect(Object.keys(s).sort()).toEqual(
-			['counts', 'favorites', 'perspectives', 'projectGroups', 'projectOptions', 'projects', 'schema', 'tags', 'tasks', 'today', 'views'],
+			['counts', 'favorites', 'knownTags', 'perspectives', 'projectGroups', 'projectOptions', 'projects', 'schema', 'settings', 'tags', 'tasks', 'today', 'views', 'waiting'],
 		);
 		expect(s.schema).toBe(1);
-		expect(Object.keys(s.views).sort()).toEqual(['inbox', 'perspectives', 'projects', 'tags', 'upcoming']);
+		expect(Object.keys(s.views).sort()).toEqual(['inbox', 'otherProjects', 'perspectives', 'projects', 'tags', 'upcoming']);
 	});
 	it('describes a task with its ref and snapshot-form fields', () => {
 		const t = (make() as any).tasks['6. Lists/Inbox.md:3'];

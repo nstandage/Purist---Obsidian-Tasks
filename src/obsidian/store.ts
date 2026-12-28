@@ -236,7 +236,9 @@ export class TaskStore {
 		for (const file of this.app.vault.getMarkdownFiles()) {
 			if (!isProjectNote(file.path, settings)) continue;
 			const fm = this.app.metadataCache.getFileCache(file)?.frontmatter ?? {};
-			const area = linkName(scalar(fm[names.area]));
+			const areaRaw = scalar(fm[names.area]);
+			const area = linkName(areaRaw);
+			const order = fm[names.order];
 			const parent = scalar(fm[names.parent]);
 			const parentFile = parent
 				? this.app.metadataCache.getFirstLinkpathDest(
@@ -254,6 +256,8 @@ export class TaskStore {
 				ongoing: String(fm[names.ongoing]) === 'true',
 				start: parseDay(fm[names.start]),
 				due: parseDay(fm[names.due]),
+				order: names.order && order !== null && order !== '' && Number.isFinite(Number(order)) && typeof order !== 'boolean' && !Array.isArray(order) ? Number(order) : null,
+				areaRaw: area && area !== 'null' ? areaRaw : null,
 			});
 		}
 		return projects;
