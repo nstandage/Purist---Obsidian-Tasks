@@ -158,7 +158,8 @@ A task is named by the `ref` the snapshot gives for it. Writes return a `changeI
 | `projects.create` | `name`, `status`, `area`, `parent`, `sequential`, `order`, `place` | Needs a template that takes answers (above). `place` is `{ before }`, `{ after }` or `{ last: true }` |
 | `projects.update` | `path`, `changes`, `place` | A change of area includes every sub-project |
 | `projects.rename` | `path`, `name` | Updates links without asking |
-| `favorites.set` | `favorites` | The whole list, in order. No undo |
+| `favorites.set` | `favorites` | The whole list, in order. A saved one the snapshot leaves out, because its project or perspective is missing, is kept. No undo |
+| `settings.update` | `showOnStartDay` | The switch in Upcoming. No other setting can be changed. No undo |
 | `perspectives.create`, `.update`, `.delete` | | No undo |
 | `ui.open` | `path`, `line` | Brings Obsidian to the front |
 

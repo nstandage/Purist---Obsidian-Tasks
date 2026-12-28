@@ -11,7 +11,7 @@ import { ObsidianVault } from './vaultPort';
 import { ProjectAnswers, type ProjectAnswersValue } from '../data/projectAnswers';
 import { createProjectOrThrow, ProjectError } from './projectCreator';
 import { normalizePath } from 'obsidian';
-import { cleanFavorites } from '../data/favorites';
+import { cleanFavorites, replaceFavorites, resolveFavorites } from '../data/favorites';
 import { buildSnapshot, settingsJson } from '../state/apiSnapshot';
 import type { PuristSettings } from '../data/settings';
 import type { TaskStore } from './store';
@@ -151,6 +151,7 @@ export class PuristApi {
 			'projects.update': (p, d) => projects.update(p, d),
 			'projects.rename': (p, d) => projects.rename(p, d),
 			'favorites.set': (p) => this.setFavorites(p),
+			'settings.update': (p) => this.updateSettings(p),
 			'ui.open': (p) => this.open(p),
 			'changes.undo': (p) => this.writer.undo(p),
 			'perspectives.preview': (p) => this.perspectives.preview(p),
@@ -210,9 +211,24 @@ export class PuristApi {
 		const favorites = cleanFavorites(list);
 		if (!Array.isArray(list) || favorites.length !== list.length) throw new ApiError('bad_request', 'favorites must be a list of different projects, tags and perspectives.');
 		return this.queue.run(async () => {
-			this.settings().favorites = favorites;
+			const settings = this.settings();
+			const { tasks, projects } = await this.store.readFresh();
+			const shown = resolveFavorites(settings.favorites, { projects, perspectives: settings.perspectives, tasks, tagsParent: settings.tagsParent, layout: settings });
+			settings.favorites = replaceFavorites(settings.favorites, shown.map((e) => e.favorite), favorites);
 			await this.saveSettings();
 			return { changeId: null, label: 'Change favorites', task: null, message: null };
+		});
+	}
+
+	/** The one setting with a switch in Purist's own view. Undo does not cover it. */
+	private updateSettings(params: unknown): Promise<unknown> {
+		const p = (params ?? {}) as Record<string, unknown>;
+		if (typeof p.showOnStartDay !== 'boolean' || Object.keys(p).length !== 1) throw new ApiError('bad_request', 'showOnStartDay must be true or false. No other setting can be changed.');
+		const on = p.showOnStartDay;
+		return this.queue.run(async () => {
+			this.settings().showOnStartDay = on;
+			await this.saveSettings();
+			return { changeId: null, label: 'Change settings', task: null, message: null };
 		});
 	}
 

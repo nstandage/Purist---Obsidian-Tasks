@@ -490,7 +490,7 @@ try {
 		const folders = new Set(app.vault.getMarkdownFiles().map(f => f.parent.path).filter(f => f !== '/' && f !== '1. Journals' && !f.startsWith('4. Projects')));
 		p.settings.excludedFolders = [...folders].concat(app.vault.getMarkdownFiles().filter(f => f.path.startsWith('1. Journals/') && f.parent.path !== '1. Journals').map(f => f.parent.path));
 		await p.saveSettings(); app.commands.executeCommandById('purist:process-inbox');`);
-	const current = () => run(`return document.querySelector('.purist-process-task')?.firstChild ? document.querySelector('.purist-process-task').innerText.trim() : (document.querySelector('.purist-process .purist-empty')?.innerText ?? null)`);
+	const current = () => run(`return document.querySelector('.purist-process-title') ? (document.querySelector('.purist-process-title').value + '\\n' + document.querySelector('.purist-process-task').innerText).trim() : (document.querySelector('.purist-process .purist-empty')?.innerText ?? null)`);
 	await until(`!!document.querySelector('.purist-process-search')`);
 	await sleep(300);
 	check('process shows the first task with search focused', (await current())?.startsWith('e2e alpha') && (await run(`return document.activeElement.classList.contains('purist-process-search')`)), await current());

@@ -82,6 +82,14 @@ export function resolveFavorites(
 	return entries;
 }
 
+/**
+ * A new list from an app, which only knows the favorites it was shown. Saved ones that were
+ * left out because their project or perspective is missing stay, at the end.
+ */
+export function replaceFavorites(saved: Favorite[], shown: Favorite[], sent: Favorite[]): Favorite[] {
+	return [...sent, ...saved.filter((f) => !isFavorite(shown, f) && !isFavorite(sent, f))];
+}
+
 /** Keeps well-formed, distinct entries from saved data. */
 export function cleanFavorites(saved: unknown): Favorite[] {
 	if (!Array.isArray(saved)) return [];

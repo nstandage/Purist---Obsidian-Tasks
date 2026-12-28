@@ -197,6 +197,15 @@ try {
 	const favorites = snap.favorites;
 	const set = await call('favorites.set', { favorites: [{ type: 'project', path: one }] });
 	check('favorites are saved', set.ok && JSON.parse(readFileSync(settingsFile, 'utf8')).favorites[0].path === one, JSON.stringify(set.error ?? favorites));
+	await run(`app.plugins.plugins.purist.settings.favorites.push({ type: 'project', path: '4. Projects/ZZ Missing.md' })`);
+	const again = await call('favorites.set', { favorites: [] });
+	const savedList = JSON.parse(readFileSync(settingsFile, 'utf8')).favorites;
+	check('a favorite whose note is missing is kept', again.ok && savedList.length === 1 && savedList[0].path.includes('ZZ Missing'), JSON.stringify(savedList));
+	const startDay = snap.settings.showOnStartDay;
+	const flipped = await call('settings.update', { showOnStartDay: !startDay });
+	check('the start day switch is saved', flipped.ok && (await call('snapshot', {}, true)).result.settings.showOnStartDay === !startDay, JSON.stringify(flipped));
+	await call('settings.update', { showOnStartDay: startDay });
+	check('no other setting can be changed', (await call('settings.update', { inboxFile: 'x' })).error?.code === 'bad_request');
 
 	const read = await call('lists.headings', { path: LIST }, true);
 	check('headings can be read with changes off', read.ok && read.result.headings.length === 2, JSON.stringify(read));
