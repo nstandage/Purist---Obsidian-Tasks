@@ -11,4 +11,6 @@ fi
 if [ -S "$socket" ] && /usr/sbin/lsof "$socket" >/dev/null 2>&1; then
 	die "Another test Obsidian is using $socket. Quit it first."
 fi
-HOME="$test_home" exec "$app/Obsidian" --user-data-dir="$profile" --remote-debugging-port=9333
+# The test HOME has no login keychain, so without the mock one macOS shows "Keychain Not Found"
+# and Obsidian hangs until it is answered. Never answer it with "Reset To Defaults".
+HOME="$test_home" exec "$app/Obsidian" --user-data-dir="$profile" --remote-debugging-port=9333 --use-mock-keychain
