@@ -2,6 +2,8 @@
 // it can be tested without Obsidian. The views come from `buildContent`, so
 // they match what Purist shows on screen.
 
+import { notesOnly } from '../data/children';
+import { segments, type Segment } from '../data/display';
 import { resolveFavorites } from '../data/favorites';
 import type { PuristSettings } from '../data/settings';
 import { dueCounts, inboxTasks, isLive, nestedTagNames, nestedTags, projectKind, projectList, startsLater, statusOptions } from '../data/selectors';
@@ -93,7 +95,17 @@ export function taskJson(t: TaskItem, counts: ReturnType<typeof copyCounts>): Re
 				? { kind: 'task', line: c.line, depth: c.depth, task: c.task.key }
 				: { kind: 'note', line: c.line, depth: c.depth, text: c.text },
 		),
+		// What the task's own disclosure triangle opens: the subtasks directly under it, and its own notes.
+		kids: t.children.flatMap((c) => (c.kind === 'task' && c.task.parentKey === t.key ? [c.task.key] : [])),
+		notes: notesOnly(t.children).flatMap((c) => (c.kind === 'note' ? [{ line: c.line, depth: c.depth, text: c.text, ...partsJson(c.text) }] : [])),
+		...partsJson(t.text),
 	};
+}
+
+/** The links and tags in a text, already picked out for display. Left out when there are none. */
+function partsJson(text: string): { parts?: Segment[] } {
+	const parts = segments(text);
+	return parts.some((p) => p.kind !== 'text') ? { parts } : {};
 }
 
 function viewJson(content: Content): Record<string, unknown> {
@@ -157,7 +169,7 @@ export function buildSnapshot(input: SnapshotInput): Record<string, unknown> {
 		tasks: taskMap,
 		projects: [...projects.values()]
 			.sort((a, b) => byText(a.path, b.path))
-			.map((p) => projectJson(p, settings)),
+			.map((p) => ({ ...projectJson(p, settings), openTasks: tasks.filter((t) => t.path === p.path).length })),
 		projectGroups: projectList(projects, tasks, settings, today).map((g) => ({
 			area: g.area,
 			rows: g.rows.map((r) => ({

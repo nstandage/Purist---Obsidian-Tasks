@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/data/settings';
 import type { Perspective, Project } from '../src/data/types';
-import { buildSnapshot, copyCounts, perspectiveRevision } from '../src/state/apiSnapshot';
+import { buildSnapshot, copyCounts, perspectiveRevision, taskJson } from '../src/state/apiSnapshot';
 import { buildContent } from '../src/state/content';
 import { config, task, TODAY } from './fakes';
 
@@ -69,6 +69,28 @@ describe('buildSnapshot', () => {
 			recurrence: null, tags: [], blocked: false, children: [],
 		});
 		expect((make() as any).tasks['4. Projects/Album.md:9'].priority).toBe('high');
+	});
+	it('picks out links and tags for display, and leaves plain text alone', () => {
+		const linked = { ...inbox, text: 'Ask [[Sam]] #context/phone' };
+		const json = taskJson(linked, () => ({ fileCopies: 1, vaultCopies: 1 }));
+		expect(json.parts).toEqual([
+			{ kind: 'text', value: 'Ask ' }, { kind: 'link', value: 'Sam', target: 'Sam' }, { kind: 'text', value: ' ' }, { kind: 'tag', value: '#context/phone' },
+		]);
+		expect(taskJson(inbox, () => ({ fileCopies: 1, vaultCopies: 1 }))).not.toHaveProperty('parts');
+	});
+	it('lists the subtasks directly under a task, and its own notes only', () => {
+		const grandchild = { ...inbox, key: 'n:3', parentKey: 'n:2' };
+		const child = { ...inbox, key: 'n:2', parentKey: 'n:1' };
+		const parent = {
+			...inbox, key: 'n:1',
+			children: [
+				{ kind: 'task' as const, line: 2, depth: 0, task: child }, { kind: 'note' as const, line: 3, depth: 1, text: 'under the child' },
+				{ kind: 'task' as const, line: 4, depth: 1, task: grandchild }, { kind: 'note' as const, line: 5, depth: 0, text: 'mine' },
+			],
+		};
+		const json = taskJson(parent, () => ({ fileCopies: 1, vaultCopies: 1 }));
+		expect(json.kids).toEqual(['n:2']);
+		expect(json.notes).toEqual([{ line: 5, depth: 0, text: 'mine' }]);
 	});
 	it('every row in every view points at a task in the map', () => {
 		const s = make() as any;
