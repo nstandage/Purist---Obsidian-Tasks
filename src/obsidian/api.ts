@@ -37,24 +37,36 @@ function focusObsidian(): void {
 
 /**
  * A QuickAdd choice can be set to open the note it makes. Someone may be reading or writing in Obsidian
- * while an app creates a project, so what was open is shown again afterwards.
+ * while an app creates a project, so a tab that now shows the new note goes back to what it showed, or
+ * closes if it is new. Every other tab is left alone: the person may have used it meanwhile.
  */
-function rememberView(app: App): () => Promise<void> {
+function rememberView(app: App, path: string): () => Promise<void> {
 	const all = () => {
 		const leaves: WorkspaceLeaf[] = [];
-		app.workspace.iterateRootLeaves((leaf) => void leaves.push(leaf));
+		app.workspace.iterateAllLeaves((leaf) => void leaves.push(leaf));
 		return leaves;
 	};
 	const active = app.workspace.getMostRecentLeaf();
-	const before = new Map(all().map((leaf) => [leaf, { state: leaf.getViewState(), place: leaf.getEphemeralState() as unknown }]));
-	const file = (state: ViewState) => `${state.type} ${String(state.state?.file ?? '')}`;
-	return async () => {
+	const before = new Map<WorkspaceLeaf, { state: ViewState; place: unknown }>();
+	// Kept up to date, so a tab opened meanwhile and then taken over by the new note goes back too.
+	const note = () => {
 		for (const leaf of all()) {
-			const old = before.get(leaf);
-			if (!old) leaf.detach();
-			else if (file(leaf.getViewState()) !== file(old.state)) await leaf.setViewState(old.state, old.place);
+			const state = leaf.getViewState();
+			if (state.state?.file !== path) before.set(leaf, { state, place: leaf.getEphemeralState() as unknown });
 		}
-		if (active && before.has(active) && app.workspace.getMostRecentLeaf() !== active) app.workspace.setActiveLeaf(active, { focus: false });
+	};
+	note();
+	const events = [app.workspace.on('layout-change', note), app.workspace.on('active-leaf-change', note), app.workspace.on('file-open', note)];
+	return async () => {
+		for (const event of events) app.workspace.offref(event);
+		const showing = all().filter((leaf) => leaf.getViewState().state?.file === path);
+		const inFront = showing.includes(app.workspace.getMostRecentLeaf() as WorkspaceLeaf);
+		for (const leaf of showing) {
+			const old = before.get(leaf);
+			if (old) await leaf.setViewState(old.state, old.place);
+			else leaf.detach();
+		}
+		if (inFront && active && all().includes(active)) app.workspace.setActiveLeaf(active, { focus: false });
 	};
 }
 
@@ -173,7 +185,7 @@ export class PuristApi {
 		const folder = settings.projectsFolder.replace(/^\/+|\/+$/g, '');
 		const expected = normalizePath(`${folder}/${name}.md`);
 		this.answers.put(expected, answers);
-		const putBack = rememberView(this.app);
+		const putBack = rememberView(this.app, expected);
 		try {
 			return (await createProjectOrThrow(this.app, settings, name, { timeoutMs: 30_000 })).path;
 		} catch (error) {

@@ -118,6 +118,42 @@ describe('several tasks at once', () => {
 			expect(s.all()).toEqual(before);
 		}
 	});
+	it('takes a task and its own subtask together, in either order', async () => {
+		const text = ['# Inbox', T('Parent'), `\t${T('Child')}`, `\t\t${T('Deep')}`, '\t- a note', T('Loop 🔁 every week'), `\t${T('Step')}`, T('Last'), ''].join('\n');
+		for (const names of [['Parent', 'Child'], ['Child', 'Parent'], ['Deep', 'Parent', 'Child', 'Last'], ['Loop 🔁 every week', 'Step'], ['Step', 'Loop 🔁 every week']]) {
+			const s = setup({ [INBOX]: text });
+			const before = s.all();
+			const refs = () => names.map((n) => s.ref(INBOX, n));
+			const back = async (r: { changeId: string | null }, say: string) => {
+				expect(s.all(), say).not.toEqual(before);
+				await s.writer.undo({ id: r.changeId });
+				expect(s.all(), say).toEqual(before);
+			};
+			for (const [close, open] of [['complete', 'uncomplete'], ['cancel', 'uncancel']] as const) {
+				await back(await s.writer[close]({ refs: refs() }, 'Mac'), close);
+				const { closed } = await s.writer[close]({ refs: refs() }, 'Mac');
+				await s.writer[open]({ closed }, 'Mac');
+				expect(s.all(), open).toEqual(before);
+			}
+			await back(await s.writer.delete({ refs: refs(), includeChildren: true }, 'Mac'), 'delete');
+			await back(await s.writer.move({ refs: refs(), projectPath: P('Car') }, 'Mac'), 'move');
+			if (!names.includes('Last')) {
+				const r = await s.writer.move({ refs: refs(), position: { where: 'under', ref: s.ref(INBOX, 'Last') } }, 'Mac');
+				expect(s.vault.get(INBOX).split('\n').filter((l) => l.includes('#task'))).toHaveLength(6);
+				await back(r, 'under');
+			}
+			const edited = await s.writer.edit({ refs: refs(), changes: { due: '2026-12-31' } }, 'Mac');
+			expect(edited.tasks).toHaveLength(names.length);
+			await back(edited, 'edit');
+		}
+	});
+	it('refuses the same task twice', async () => {
+		const s = setup();
+		const before = s.all();
+		const twice = [s.ref(INBOX, 'Last'), s.ref(INBOX, 'Last')];
+		expect((await failure(s.writer.complete({ refs: twice }, 'Mac'))).code).toBe('conflict');
+		expect(s.all()).toEqual(before);
+	});
 	it('one stale ref stops all of it', async () => {
 		const s = setup();
 		const before = s.all();

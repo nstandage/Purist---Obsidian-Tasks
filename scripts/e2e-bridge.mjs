@@ -134,6 +134,11 @@ try {
 	await trip('replace notes', 'tasks.edit', () => ({ ref: ref('ZZ parent'), notes: 'first note\nchanged\nthird', notesWere: 'first note\nsecond note' }), () => has(one, '\t\t- under child\n\t- first note\n\t- changed\n\t- third\n'));
 	await trip('append to a list', 'lists.append', { path: LIST, text: 'Heat', heading: { title: 'Watch', level: 2 } }, () => has(LIST, '- Alien\n- Heat\n\n## Seen'));
 
+	for (const both of [['ZZ parent', 'ZZ child'], ['ZZ child', 'ZZ parent']]) {
+		await trip(`complete ${both.join(' and ')} together`, 'tasks.complete', () => ({ refs: both.map(ref) }), () => [lines(one).filter((l) => /- \[x\]/.test(l)).length === 2, lines(one).join('\n')]);
+		await trip(`move ${both.join(' and ')} together`, 'tasks.move', () => ({ refs: both.map(ref), projectPath: P('Two') }), () => has(P('Two'), '- [ ] #task ZZ parent 📅 2030-01-05\n\t- [ ] #task ZZ child\n'));
+	}
+
 	// Reopening, after the note changed.
 	for (const [close, open, text] of [['complete', 'uncomplete', 'ZZ weekly'], ['complete', 'uncomplete', 'ZZ parent'], ['cancel', 'uncancel', 'ZZ parent']]) {
 		await fresh();
@@ -170,6 +175,24 @@ try {
 		check('creating does not change what Obsidian shows or take focus', (await active()) === wasActive, `${wasActive} -> ${await active()}`);
 		return [r.project?.parentPath === one && r.project.area === 'ZZ Area' && r.project.sequential && r.project.order > 0, JSON.stringify(r)];
 	});
+	// Someone opens another tab while the project is being made: it must survive.
+	await fresh();
+	const making = ok('projects.create', { name: 'ZZ Made' });
+	await run(`for (let i = 0; i < 300 && !app.vault.getAbstractFileByPath(${JSON.stringify(P('Made'))}); i++) await new Promise((r) => setTimeout(r, 5)); await app.workspace.getLeaf('tab').openFile(app.vault.getAbstractFileByPath(${JSON.stringify(P('Two'))}))`);
+	const made = await making;
+	const tabs = await run(`return app.workspace.getLeavesOfType('markdown').map((l) => l.view.file?.path ?? l.getViewState().state?.file).sort()`);
+	check('a tab opened meanwhile is left alone', tabs.join() === [LIST, P('Two')].sort().join(), tabs.join());
+	await run(`app.workspace.getLeavesOfType('markdown').filter((l) => l.getViewState().state?.file === ${JSON.stringify(P('Two'))}).forEach((l) => l.detach())`);
+	await ok('changes.undo', { id: made.changeId });
+	await fresh();
+	const sub = await ok('tasks.toProject', { ref: ref('ZZ parent'), name: 'ZZ Made', parent: one, sequential: true });
+	await fresh();
+	const subProject = snap.projects.find((p) => p.path === sub.projectPath);
+	check('turn a task into a sub-project', subProject?.parentPath === one && subProject.area === 'ZZ Area' && has(P('Made'), '- [ ] #task ZZ child')[0] && !has(one, 'ZZ parent')[0], notes()[P('Made')]);
+	await ok('changes.undo', { id: sub.changeId });
+	check('  undo puts the task back', notes()[one] === start[one]);
+	rmSync(join(vault, P('Made')));
+	await sleep(600);
 	await trip('create a project with no area', 'projects.create', { name: 'ZZ Made' }, (r) => [r.project?.area === null && r.project.status === 'active', JSON.stringify(r)]);
 	const favorites = snap.favorites;
 	const set = await call('favorites.set', { favorites: [{ type: 'project', path: one }] });
@@ -183,7 +206,7 @@ try {
 	await run(`app.workspace.getLeavesOfType('markdown').filter((l) => l.view.file?.path === ${JSON.stringify(LIST)}).forEach((l) => l.detach()); window.__watch.disconnect(); app.vault.setConfig('alwaysUpdateLinks', ${JSON.stringify(config.links)}); app.vault.setConfig('trashOption', ${JSON.stringify(config.trash)});`).catch(() => {});
 	await run(`const p = app.plugins.plugins.purist; const old = ${settingsBefore}; p.settings.projectTemplateAcceptsAnswers = old.projectTemplateAcceptsAnswers; p.settings.favorites = old.favorites; await p.saveSettings?.();`).catch((e) => console.log('Settings not restored:', e.message));
 	for (const path of [...Object.keys(mine), P('Renamed'), P('Made')]) rmSync(join(vault, path), { force: true });
-	for (const name of ['ZZ Made', 'ZZ Made 2']) rmSync(join(vault, '.trash', `${name}.md`), { force: true });
+	for (const name of ['ZZ Made', 'ZZ Made 2', 'ZZ Made 3', 'ZZ Made 4']) rmSync(join(vault, '.trash', `${name}.md`), { force: true });
 	await sleep(500);
 	rmSync(spool, { recursive: true, force: true });
 	const left = diff(original, notes());
