@@ -28,10 +28,16 @@ describe('rule 6: every vault write goes through runTransaction', () => {
 			expect(direct.test(text), `${file} writes to the vault directly`).toBe(false);
 		}
 	});
+	it('renaming and trashing a whole note happens only for the API’s project calls', () => {
+		for (const [file, text] of Object.entries(sources)) {
+			if (file === 'src/obsidian/vaultPort.ts' || file === 'src/obsidian/api.ts') continue;
+			expect(text, file).not.toMatch(/renameWithLinks|trashNote|fileManager\.(renameFile|trashFile)/);
+		}
+	});
 	it('the API writer reaches notes only through the transaction operations', () => {
 		const text = readFileSync('src/state/apiWrites.ts');
 		expect(text).not.toMatch(/\.process\(|\.create\(|\.modify\(/);
-		for (const op of ['completeTasks', 'cancelTasks', 'moveTasks', 'deleteBlocks', 'addTask', 'replaceTask', 'moveTaskIntoProject']) {
+		for (const op of ['completeTasks', 'cancelTasks', 'moveTasks', 'deleteBlocks', 'addTask', 'editTasks', 'reopenTasks', 'moveTasksTo', 'appendToList', 'moveTaskIntoProject']) {
 			expect(text).toContain(op);
 		}
 	});

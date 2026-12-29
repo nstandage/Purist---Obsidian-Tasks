@@ -31,7 +31,7 @@ const screen = await run(`
 			sections: c.sections.map((s) => ({
 				key: s.key,
 				title: s.title,
-				projects: (s.projects ?? []).map((x) => x.path),
+				projects: (s.projects ?? []).map((x) => x.project?.path ?? x.path),
 				rows: s.rows.map((r) => [r.task.key, r.depth, r.dimmed, r.source]),
 			})),
 		};
@@ -46,6 +46,7 @@ function routesOf(s) {
 		['upcoming', { type: 'upcoming' }],
 		...Object.keys(s.views.perspectives).map((id) => [`perspective:${id}`, { type: 'perspective', id }]),
 		...Object.keys(s.views.projects).map((path) => [`project:${path}`, { type: 'project', path }]),
+		...Object.keys(s.views.otherProjects ?? {}).map((path) => [`project:${path}`, { type: 'project', path }]),
 		...Object.keys(s.views.tags).map((tag) => [`tag:${tag}`, { type: 'tag', tag }]),
 	];
 }
@@ -53,7 +54,8 @@ function routesOf(s) {
 function api(name) {
 	const [kind, ...rest] = name.split(':');
 	const key = rest.join(':');
-	return kind === 'inbox' || kind === 'upcoming' ? snapshot.views[kind] : snapshot.views[kind === 'perspective' ? 'perspectives' : kind === 'project' ? 'projects' : 'tags'][key];
+	if (kind === 'project') return snapshot.views.projects[key] ?? snapshot.views.otherProjects[key];
+	return kind === 'inbox' || kind === 'upcoming' ? snapshot.views[kind] : snapshot.views[kind === 'perspective' ? 'perspectives' : 'tags'][key];
 }
 
 let ok = 0;
@@ -67,7 +69,10 @@ for (const name of Object.keys(screen)) {
 		sections: a.sections.map((x) => ({ key: x.key, title: x.title, projects: x.projects, rows: x.rows.map((r) => [r.task, r.depth, r.dimmed, r.source]) })),
 	};
 	if (JSON.stringify(mine) === JSON.stringify(s)) ok++;
-	else bad.push(name);
+	else {
+		bad.push(name);
+		if (process.env.DEBUG) console.log(JSON.stringify(mine) + '\n' + JSON.stringify(s));
+	}
 }
 console.log(`${ok} of ${Object.keys(screen).length} views match what Purist shows`);
 for (const name of bad) console.log(`MISMATCH ${name}`);

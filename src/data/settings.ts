@@ -14,6 +14,7 @@ export interface PropertyNames {
 	ongoing: string;
 	start: string;
 	due: string;
+	order: string;
 }
 
 export interface PuristSettings extends VaultLayout {
@@ -44,10 +45,11 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	excludedFolders: ['Templates', 'Weekly Plans'],
 	actionsHeading: '## Actions',
 	notesHeading: '## Ideas & Notes',
-	properties: { status: 'status', area: 'area', parent: 'parent', sequential: 'sequential', ongoing: 'ongoing', start: 'start', due: 'due' },
+	properties: { status: 'status', area: 'area', parent: 'parent', sequential: 'sequential', ongoing: 'ongoing', start: 'start', due: 'due', order: 'order' },
 	activeStatus: 'active',
 	onHoldStatus: 'on-hold',
 	ongoingStatus: 'ongoing',
+	somedayStatuses: ['someday'],
 	newProjectChoice: 'New Project template',
 	projectTemplateAcceptsAnswers: false,
 	showOnStartDay: false,
@@ -103,6 +105,7 @@ export function loadSettings(saved: unknown): PuristSettings {
 		notesHeading: data.notesHeading?.trim() || DEFAULT_SETTINGS.notesHeading,
 		tagsParent: cleanTag(data.tagsParent ?? DEFAULT_SETTINGS.tagsParent),
 		excludedFolders: (data.excludedFolders ?? DEFAULT_SETTINGS.excludedFolders).map(cleanPath).filter(Boolean),
+		somedayStatuses: (Array.isArray(data.somedayStatuses) ? data.somedayStatuses : DEFAULT_SETTINGS.somedayStatuses).map((s) => String(s).trim()).filter(Boolean),
 		projectTemplateAcceptsAnswers: data.projectTemplateAcceptsAnswers === true,
 		confirmSubtasks: data.confirmSubtasks !== false,
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },

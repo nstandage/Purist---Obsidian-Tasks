@@ -18,8 +18,10 @@ Run `npm test` and `npm run build` before committing. Both must pass with 0 erro
 Purist edits the user's notes. During development, only use the throwaway copy in `./test-vault`:
 
 - `scripts/make-test-vault.sh "<vault>"` copies a vault into `./test-vault` with sync plugins removed.
-- `scripts/test-obsidian.sh` opens that copy in a separate Obsidian with its own profile (`.obsidian-test-profile/`).
+- `scripts/test-obsidian.sh` opens that copy in a separate Obsidian with its own profile (`.obsidian-test-profile/`) and its own `HOME` (`~/.purist-test-home`). The CLI socket lives in `HOME`, so without this it would take over your normal Obsidian's.
+- `scripts/test-cli.sh` runs the Obsidian CLI against that instance only. Never call `obsidian-cli` directly.
 - `npm run test-vault` installs the build into `./test-vault` only.
+- `node scripts/e2e-bridge.mjs` checks every API write and its undo over the file bridge. It needs no server.
 - `node scripts/e2e.mjs` runs end-to-end checks and refuses to run unless the open vault is `./test-vault`.
 
 All writes go through `runTransaction` in `src/data/transaction.ts`. It checks each line is unchanged before writing, writes a move's destination before its source, and rolls back on failure. New write operations must use it too.

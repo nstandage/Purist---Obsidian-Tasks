@@ -6,6 +6,9 @@ import {
 	blockEnd,
 	dedent,
 	fenceOf,
+	findHeadings,
+	indentWidth,
+	isListItem,
 	linePrefix,
 	parseCheckbox,
 	setFrontmatterValue,
@@ -13,9 +16,10 @@ import {
 	type Splice,
 } from './lines';
 import { isOpenTaskLine, openDescendantLines } from './cascade';
-import { copyForRecurrence, recurrenceShift } from './taskFields';
+import { copyForRecurrence, FieldError, recurrenceShift } from './taskFields';
 import { cancelLine, ensureGlobalFilter, isTaskLine, statusTypeOf } from './taskLine';
-import { ConflictError, runTransaction, type FileChange, type Step, type VaultPort } from './transaction';
+import { noteLines, noteSplices, notesText, type NoteLine } from './taskNotes';
+import { applySplices, ConflictError, runTransaction, type FileChange, type Step, type VaultPort } from './transaction';
 import type { Day, TaskRef, TasksConfig, VaultLayout } from './types';
 
 function verify(lines: string[], ref: TaskRef): void {
@@ -71,6 +75,56 @@ export function completedLines(ref: TaskRef, toggle: Toggle, config: TasksConfig
 export interface CascadeOptions {
 	/** Also close the open tasks under each task, in the same transaction. On unless turned off. */
 	cascade?: boolean;
+	/** Filled with what is needed to reopen each task later, by note. */
+	closed?: Map<string, ClosedTask[]>;
+}
+
+/**
+ * What closing one task did, kept so it can be reopened after its neighbours have changed (which an
+ * undo refuses). The API hands this out and takes it back unchanged.
+ */
+export interface ClosedTask {
+	kind: 'complete' | 'cancel';
+	path: string;
+	/** Where the task's block starts now. A hint: the lines are found by their text. */
+	line: number;
+	/** The task's line as it was, and as it is now (null when completing removed it). */
+	was: string;
+	now: string | null;
+	/** The whole block (the task and what is under it) before and after. */
+	before: string[];
+	after: string[];
+	/** The open tasks under it that were closed with it. */
+	under: { was: string; now: string | null }[];
+	/** The next occurrence a repeating task left behind, with the copies under it. */
+	next: string[];
+}
+
+/** Notes what a group's splices do to its block. `shift` is how far earlier groups moved this one. */
+function closedTask(
+	kind: ClosedTask['kind'],
+	path: string,
+	lines: string[],
+	group: Group,
+	splices: Splice[],
+	shift: number,
+	config: TasksConfig,
+	closedLine: (line: number) => string | null,
+	next: string[],
+): ClosedTask {
+	const start = group.root.line;
+	const before = lines.slice(start, blockEnd(lines, start));
+	return {
+		kind,
+		path,
+		line: start + shift,
+		was: group.root.raw,
+		now: closedLine(start),
+		before,
+		after: applySplices(before, splices.map((s) => ({ ...s, start: s.start - start }))).lines,
+		under: group.under.map((line) => ({ was: lines[line] as string, now: closedLine(line) })),
+		next,
+	};
 }
 
 /** Whether `line` is a task Tasks counts, with an open status. */
@@ -158,24 +212,39 @@ export function completeTasks(
 		path,
 		plan(lines) {
 			const splices: Splice[] = [];
-			for (const { root, under } of groupsIn(lines, refs, config, cascade)) {
+			const closed: ClosedTask[] = [];
+			let shift = 0;
+			const lastOf = (list: string[]) => list.filter((l) => !isOpenLine(l, config)).pop() ?? null;
+			const note = (group: Group, own: Splice[], result: string[], next: string[]) => {
+				const token = closedTask('complete', path, lines, group, own, shift, config, (line) =>
+					line === group.root.line ? lastOf(result) : lastOf(closedSubtask(here(path, lines, line), toggle, config)), next);
+				shift += token.after.length - token.before.length;
+				closed.push(token);
+				splices.push(...own);
+			};
+			for (const group of groupsIn(lines, refs, config, cascade)) {
+				const { root, under } = group;
 				const result = completedLines(root, toggle, config);
 				const reopened = result.filter((l) => isOpenLine(l, config)).length === 1 && result.length === 2;
 				const end = blockEnd(lines, root.line);
 				// Anything under a recurring parent (ticked subtasks, notes) belongs to this occurrence and is copied to the next.
 				if (reopened && cascade && end > root.line + 1) {
-					splices.push({
-						start: root.line,
-						remove: end - root.line,
-						insert: recurringBlock(lines.slice(root.line, end), new Set(under), result, root, toggle, config),
-					});
+					const insert = recurringBlock(lines.slice(root.line, end), new Set(under), result, root, toggle, config);
+					const first = insert.indexOf(result.find((l) => isOpenLine(l, config)) as string);
+					note(group, [{ start: root.line, remove: end - root.line, insert }], result, insert.slice(first, first + end - root.line));
 					continue;
 				}
-				splices.push({ start: root.line, remove: 1, insert: result });
-				for (const line of under) {
-					splices.push({ start: line, remove: 1, insert: closedSubtask(here(path, lines, line), toggle, config) });
-				}
+				note(
+					group,
+					[
+						{ start: root.line, remove: 1, insert: result },
+						...under.map((line) => ({ start: line, remove: 1, insert: closedSubtask(here(path, lines, line), toggle, config) })),
+					],
+					result,
+					reopened ? result.filter((l) => isOpenLine(l, config)) : [],
+				);
 			}
+			options.closed?.set(path, closed);
 			return splices;
 		},
 	}));
@@ -195,16 +264,290 @@ export function cancelTasks(
 		vault,
 		[...byPath(tasks)].map(([path, refs]) => ({
 			path,
-			plan: (lines: string[]) =>
-				groupsIn(lines, refs, config, cascade).flatMap(({ root, under }) =>
-					[root.line, ...under].map((line) => ({
-						start: line,
-						remove: 1,
-						insert: [cancelLine(lines[line] as string, config, today)],
-					})),
-				),
+			plan: (lines: string[]) => {
+				const cancelled = (line: number) => cancelLine(lines[line] as string, config, today);
+				const closed: ClosedTask[] = [];
+				const splices = groupsIn(lines, refs, config, cascade).flatMap((group) => {
+					const own = [group.root.line, ...group.under].map((line) => ({ start: line, remove: 1, insert: [cancelled(line)] }));
+					closed.push(closedTask('cancel', path, lines, group, own, 0, config, cancelled, []));
+					return own;
+				});
+				options.closed?.set(path, closed);
+				return splices;
+			},
 		})),
 	);
+}
+
+export interface Reopened {
+	changes: FileChange[];
+	/** Lines the tasks are on now. */
+	lines: { path: string; line: number; raw: string }[];
+	/** Next occurrences left in place because they were no longer as Tasks made them. */
+	nextKept: number;
+	/** Subtasks that could not be found again, and were left as they are. */
+	missing: number;
+}
+
+/**
+ * Reopens tasks closed by `completeTasks` or `cancelTasks`, with the subtasks closed with them, and
+ * removes the next occurrence of a repeating one if nobody has touched it. Works after the lines
+ * around them have changed. All or nothing: a task whose own closed line is gone is a conflict.
+ */
+export async function reopenTasks(vault: VaultPort, closed: ClosedTask[]): Promise<Reopened> {
+	const groups = new Map<string, ClosedTask[]>();
+	for (const c of closed) groups.set(c.path, [...(groups.get(c.path) ?? []), c]);
+	const found = new Map<string, { roots: Map<number, string>; nextKept: number; missing: number }>();
+	const steps: Step[] = [...groups].map(([path, list]) => ({
+		path,
+		plan(lines) {
+			const splices: Splice[] = [];
+			const taken = new Set<number>();
+			const roots = new Map<number, string>();
+			let nextKept = 0;
+			let missing = 0;
+			const free = (start: number, length: number) => {
+				for (let i = start; i < start + length; i++) if (taken.has(i)) return false;
+				return true;
+			};
+			/** Where a run of lines is now, nearest to `hint`. */
+			const locateRun = (run: string[], hint: number, ok: (at: number) => boolean = () => true): number => {
+				let best = -1;
+				for (let at = 0; at + run.length <= lines.length; at++) {
+					if (lines[at] !== run[0] || !run.every((l, i) => lines[at + i] === l) || !free(at, run.length) || !ok(at)) continue;
+					if (best < 0 || Math.abs(at - hint) < Math.abs(best - hint)) best = at;
+				}
+				return best;
+			};
+			const claim = (start: number, length: number) => {
+				for (let i = start; i < start + length; i++) taken.add(i);
+			};
+			for (const c of list) {
+				if (c.now === null) throw new ConflictError(path, 'Tasks removed this line when it was completed, so it can only be brought back with undo. Nothing was changed.');
+				// The next occurrence counts as untouched only if nothing was added under it either.
+				const untouched = (at: number) => blockEnd(lines, at) - at === c.next.length;
+				const nextIn = c.next.length ? c.after.findIndex((_, i) => c.next.every((l, k) => c.after[i + k] === l)) : -1;
+				const whole = locateRun(c.after, c.line, (at) => nextIn < 0 || untouched(at + nextIn));
+				if (whole >= 0) {
+					claim(whole, c.after.length);
+					splices.push({ start: whole, remove: c.after.length, insert: c.before });
+					roots.set(whole, c.was);
+					continue;
+				}
+				const root = locateRun([c.now], c.line);
+				if (root < 0) throw new ConflictError(path, 'The closed task is no longer in its note as it was, so it can’t be reopened. Nothing was changed.');
+				claim(root, 1);
+				splices.push({ start: root, remove: 1, insert: [c.was] });
+				roots.set(root, c.was);
+				const end = blockEnd(lines, root);
+				let from = root + 1;
+				for (const sub of c.under) {
+					let at = -1;
+					for (let i = from; sub.now !== null && i < end; i++) {
+						if (lines[i] === sub.now && !taken.has(i)) {
+							at = i;
+							break;
+						}
+					}
+					if (at < 0) {
+						missing++;
+						continue;
+					}
+					claim(at, 1);
+					splices.push({ start: at, remove: 1, insert: [sub.was] });
+					from = at + 1;
+				}
+				if (c.next.length) {
+					const next = locateRun(c.next, c.line, untouched);
+					if (next < 0) nextKept++;
+					else {
+						claim(next, c.next.length);
+						splices.push({ start: next, remove: c.next.length, insert: [] });
+					}
+				}
+			}
+			found.set(path, { roots, nextKept, missing });
+			return splices;
+		},
+	}));
+	const changes = await runTransaction(vault, steps);
+	const lines: Reopened['lines'] = [];
+	for (const [path, f] of found) {
+		const now = splitDoc((await vault.read(path)) ?? '').lines;
+		for (const raw of f.roots.values()) {
+			const line = now.findIndex((l, i) => l === raw && !lines.some((x) => x.path === path && x.line === i));
+			if (line >= 0) lines.push({ path, line, raw });
+		}
+	}
+	const sum = (k: 'nextKept' | 'missing') => [...found.values()].reduce((n, f) => n + f[k], 0);
+	return { changes, lines, nextKept: sum('nextKept'), missing: sum('missing') };
+}
+
+/** One task's new line and, if they are to change, its notes. */
+export interface TaskEdit {
+	ref: TaskRef;
+	line: string;
+	notes?: { wanted: NoteLine[]; /** The notes as the app last saw them. */ was: string; indent: string };
+}
+
+/** Rewrites several task lines (and their notes) in one transaction. */
+export function editTasks(vault: VaultPort, edits: TaskEdit[], config: TasksConfig): Promise<FileChange[]> {
+	const groups = new Map<string, TaskEdit[]>();
+	for (const e of edits) groups.set(e.ref.path, [...(groups.get(e.ref.path) ?? []), e]);
+	return runTransaction(
+		vault,
+		[...groups].map(([path, list]) => ({
+			path,
+			plan: (lines: string[]) =>
+				list.flatMap((edit): Splice[] => {
+					verify(lines, edit.ref);
+					const at = edit.ref.line;
+					const out: Splice[] = edit.line === edit.ref.raw ? [] : [{ start: at, remove: 1, insert: [edit.line] }];
+					if (edit.notes) {
+						if (notesText(lines, at, config) !== edit.notes.was) {
+							throw new ConflictError(path, 'The notes under this task changed since your list was loaded. Nothing was changed.');
+						}
+						out.push(...noteSplices(lines, at, edit.notes.wanted, edit.notes.indent, config));
+					}
+					return out;
+				}),
+		})),
+	);
+}
+
+/** Where to put a task in relation to another one in its note. */
+export interface Position {
+	where: 'before' | 'after' | 'under';
+	ref: TaskRef;
+}
+
+/** The line to insert at and the indentation to use. "After" is after everything under the task; "under" is as its last child. */
+function placement(lines: string[], position: Position, indent: string): { at: number; prefix: string } {
+	verify(lines, position.ref);
+	const own = linePrefix(position.ref.raw);
+	const start = position.ref.line;
+	if (position.where === 'before') return { at: start, prefix: own };
+	const end = blockEnd(lines, start);
+	if (position.where === 'after') return { at: end, prefix: own };
+	const child = lines.slice(start + 1, end).find((l) => isListItem(l) && indentWidth(l) > indentWidth(position.ref.raw));
+	return { at: end, prefix: child === undefined ? own + indent : linePrefix(child) };
+}
+
+const prefixed = (block: string[], prefix: string) => block.map((l) => (l === '' ? l : prefix + l));
+
+/** Adds a task with its notes: next to `position`, or where `addTask` would put it. */
+export function addTaskBlock(
+	vault: VaultPort,
+	line: string,
+	notes: NoteLine[],
+	destination: { projectPath: string | null } | { position: Position },
+	layout: VaultLayout,
+	config: TasksConfig,
+	indent: string,
+): Promise<FileChange[]> {
+	const block = [line, ...noteLines(notes, '', indent, config)];
+	if (!('position' in destination)) return addTask(vault, block.join('\n'), destination.projectPath, layout);
+	const { position } = destination;
+	return runTransaction(vault, [
+		{
+			path: position.ref.path,
+			plan(lines) {
+				const { at, prefix } = placement(lines, position, indent);
+				return [{ start: at, remove: 0, insert: prefixed(block, prefix) }];
+			},
+		},
+	]);
+}
+
+/** Moves tasks with their children next to another task, in the same note or another one. */
+export async function moveTasksTo(vault: VaultPort, tasks: TaskRef[], position: Position, indent: string): Promise<FileChange[]> {
+	const blocks = await readBlocks(vault, tasks);
+	const path = position.ref.path;
+	const inside = blocks.some((b) => b.ref.path === path && position.ref.line >= b.ref.line && position.ref.line < b.ref.line + b.lines.length);
+	if (inside) throw new FieldError('position', 'A task can’t be moved next to or under itself.');
+	const moved = blocks.flatMap((b) => dedent(b.lines, linePrefix(b.ref.raw)));
+	const here = removeBlocks(blocks.filter((b) => b.ref.path === path))[0];
+	return runTransaction(vault, [
+		{
+			path,
+			plan(lines) {
+				const { at, prefix } = placement(lines, position, indent);
+				const splices = [{ start: at, remove: 0, insert: prefixed(moved, prefix) }, ...(here?.plan(lines) ?? [])];
+				const after = applySplices(lines, splices).lines;
+				return after.length === lines.length && after.every((l, i) => l === lines[i]) ? [] : splices;
+			},
+		},
+		...removeBlocks(blocks.filter((b) => b.ref.path !== path)),
+	]);
+}
+
+export interface ListHeading {
+	level: number;
+	title: string;
+	line: number;
+}
+
+export async function listHeadings(vault: VaultPort, path: string): Promise<ListHeading[] | null> {
+	const content = await vault.read(path);
+	return content === null ? null : findHeadings(splitDoc(content).lines).map(({ level, title, line }) => ({ level, title, line }));
+}
+
+/** Adds plain text to the end of a note, or of a heading's section. In a list, it becomes the next item. */
+export function appendToList(vault: VaultPort, path: string, text: string[], heading: ListHeading | null): Promise<FileChange[]> {
+	return runTransaction(vault, [
+		{
+			path,
+			plan(lines) {
+				let from = 0;
+				let to = lines.length;
+				if (heading) {
+					const all = findHeadings(lines);
+					const same = all.filter((h) => h.level === heading.level && h.title === heading.title);
+					const target = same.sort((a, b) => Math.abs(a.line - heading.line) - Math.abs(b.line - heading.line))[0];
+					if (!target) throw new ConflictError(path, `The heading “${heading.title}” is no longer in that note. Nothing was changed.`);
+					from = target.line + 1;
+					to = all.find((h) => h.line > target.line && h.level <= target.level)?.line ?? lines.length;
+				} else if (lines[0]?.trim() === '---') {
+					const close = lines.findIndex((l, n) => n > 0 && l.trim() === '---');
+					if (close > 0) from = close + 1;
+				}
+				let at = to;
+				while (at > from && (lines[at - 1] as string).trim() === '') at--;
+				// The bullet of the last top-level item, so the line joins the list it follows.
+				let bullet = '';
+				for (let i = at - 1; i >= from; i--) {
+					const line = lines[i] as string;
+					if (line.trim() === '' || /^#{1,6}\s/.test(line)) break;
+					const m = /^([-*+] )(?:\[.\] )?/.exec(line);
+					if (m) bullet = m[1] as string;
+					if (m || !/^\s/.test(line)) break;
+				}
+				const block = text.map((l) => bullet + l);
+				// Plain text straight under a paragraph would run on into it.
+				const gap = at > from && bullet === '' && (lines[at - 1] as string).trim() !== '' ? [''] : [];
+				const trailing = at === lines.length ? [''] : [];
+				return [{ start: at, remove: 0, insert: [...gap, ...block, ...trailing] }];
+			},
+		},
+	]);
+}
+
+/** Sets properties (YAML text, null to clear) in one or more notes, in one transaction. */
+export function propertySteps(edits: Map<string, [key: string, value: string | null][]>): Step[] {
+	return [...edits].flatMap(([path, list]) =>
+		// One step each: two properties missing from the same block would insert at the same place.
+		list.map(([key, value]) => ({
+			path,
+			plan(lines: string[]) {
+				const splice = setFrontmatterValue(lines, key, value);
+				return splice ? [splice] : [];
+			},
+		})),
+	);
+}
+
+export function setProperties(vault: VaultPort, edits: Map<string, [key: string, value: string | null][]>): Promise<FileChange[]> {
+	return runTransaction(vault, propertySteps(edits));
 }
 
 /** Writes the result of `editTaskLineModal`. An empty result means do nothing. */
@@ -308,7 +651,7 @@ export function deleteBlocks(vault: VaultPort, blocks: TaskBlock[]): Promise<Fil
 }
 
 /**
- * Moves tasks with their children under the destination's actions heading.
+ * Moves tasks with their children under the destination's actions heading, or to the end of the Inbox.
  * The destination is written first. Tasks already there are left alone.
  */
 export async function moveTasks(
@@ -323,8 +666,13 @@ export async function moveTasks(
 	);
 	if (blocks.length === 0) return [];
 	const moved = blocks.flatMap((b) => dedent(b.lines, linePrefix(b.ref.raw)));
+	const inbox = destination === layout.inboxFile;
 	return runTransaction(vault, [
-		{ path: destination, plan: (lines) => [appendUnderHeading(lines, layout, 'actions', moved)] },
+		{
+			path: destination,
+			createIfMissing: inbox,
+			plan: (lines) => [inbox ? appendAtEnd(lines, moved) : appendUnderHeading(lines, layout, 'actions', moved)],
+		},
 		...removeBlocks(blocks),
 	]);
 }
@@ -362,6 +710,8 @@ export function moveTaskIntoProject(
 	projectPath: string,
 	layout: VaultLayout,
 	config: TasksConfig,
+	/** Other changes to make with it, before the task is removed. */
+	extra: Step[] = [],
 ): Promise<FileChange[]> {
 	const { actions, notes } = splitChildren(block.lines, config);
 	const steps: Step[] = [];
@@ -377,6 +727,6 @@ export function moveTaskIntoProject(
 			plan: (lines) => [appendUnderHeading(lines, layout, 'notes', notes)],
 		});
 	}
-	steps.push(...removeBlocks([block]));
+	steps.push(...extra, ...removeBlocks([block]));
 	return runTransaction(vault, steps);
 }

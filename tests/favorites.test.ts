@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanFavorites, isFavorite, renameFavoriteProject, resolveFavorites, toggleFavorite } from '../src/data/favorites';
+import { cleanFavorites, isFavorite, renameFavoriteProject, replaceFavorites, resolveFavorites, toggleFavorite } from '../src/data/favorites';
 import { buildContent, type Route } from '../src/state/content';
 import { upcomingSections } from '../src/data/selectors';
 import { loadSettings } from '../src/data/settings';
@@ -21,6 +21,13 @@ describe('favorites', () => {
 	it('treats tags as case-insensitive and different kinds as different', () => {
 		expect(isFavorite([waiting], { type: 'tag', tag: '#Context/Waiting' })).toBe(true);
 		expect(isFavorite([{ type: 'perspective', id: 'x' }], { type: 'project', path: 'x' })).toBe(false);
+	});
+
+	it('keeps saved ones an app was not shown when it sends a new list', () => {
+		const gone: Favorite = { type: 'project', path: '4. Projects/Gone.md' };
+		expect(replaceFavorites([car, gone, now], [car, now], [now, waiting, car])).toEqual([now, waiting, car, gone]);
+		// One it was shown and left out is removed.
+		expect(replaceFavorites([car, gone, now], [car, now], [now])).toEqual([now, gone]);
 	});
 
 	it('follows a renamed project note', () => {

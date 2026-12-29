@@ -10,6 +10,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
 	'changes.list',
 	'perspectives.preview',
 	'requests.state',
+	'lists.headings',
+	'ui.open',
 ]);
 
 export type ApiErrorCode =
@@ -25,6 +27,7 @@ export type ApiErrorCode =
 	| 'perspective_changed'
 	| 'invalid_task'
 	| 'invalid_query'
+	| 'invalid_project'
 	| 'project_creation_not_ready'
 	| 'project_setup_failed'
 	| 'obsidian_unavailable'

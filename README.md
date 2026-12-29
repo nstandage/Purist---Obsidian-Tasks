@@ -36,6 +36,8 @@ The sidebar lists **Inbox**, **Upcoming**, your perspectives, then tags, then pr
 
 **Project settings.** Every project view has a row under the title for its **status**, **start** and **due** dates and **sequential**. Changing one writes the note's properties (`status`, `start`, `due`, `sequential` by default; the names are settings) and can be undone. Dates are blank unless you set them.
 
+**Project order.** Projects are listed alphabetically within their area or parent. To choose the order yourself, give a project an `order` property with a number (the name is a setting): numbered projects come first, lowest first, and the rest follow alphabetically.
+
 Tasks cannot see notes, so Purist reads project dates itself. A project that is **due** is listed in **Upcoming** (bold, with a folder icon, above that day's tasks) and counts toward its badge. Its disclosure triangle opens a list of the project's open tasks; in a sequential project all are listed and all but the first are dimmed. In the sidebar its name turns yellow when it is due today or within the next three days, and red once it is overdue; on-hold projects are never flagged. A project with a future **start** date is dimmed, and its tasks are treated as not yet available, like a task with a future start (see Subtasks and inherited dates). Perspectives are Tasks queries, so they cannot include projects.
 
 **Missing headings.** A project note is laid out as actions, then notes, then everything else. When you add or move a task into a note that lacks the Actions heading, Purist creates it at the very top (below the properties), with the Notes heading under it, and leaves the rest of the note after them. Both headings are settings.
@@ -137,6 +139,32 @@ area: "[[<% area %>]]"
 
 Use your own lists in place of the examples. The answers are only held while the API is creating that one note, and are cleared afterwards whatever happens. If the template doesn't ask within 30 seconds, creation stops with `project_setup_failed`, the task is left alone, and a note that was already made is named, not deleted.
 
+### API calls
+
+Each request names a `method` and its `params`. Reads: `status`, `snapshot`, `changes.list`, `requests.state`, `lists.headings`, `perspectives.preview` and `ui.open`. Everything else is a write, and is refused while the request says `readOnly`. `status` lists the methods this version has, and both `status` and `snapshot` return the settings an app needs.
+
+A task is named by the `ref` the snapshot gives for it. Writes return a `changeId`, which `changes.undo` takes as `id`. The last 200 changes can be undone until Obsidian restarts.
+
+| Method | Params | Notes |
+|---|---|---|
+| `tasks.add` | `fields`, `projectPath` or `position`, `notes` | `projectPath` null is the Inbox. `position` is `{ where: "before" \| "after" \| "under", ref }`. `notes` is text, one note per line |
+| `tasks.edit` | `ref` or `refs`, `changes`, `notes`, `notesWere` | `notes` replaces the task's plain notes and leaves its subtasks alone. `notesWere` is the text you started from |
+| `tasks.move` | `ref` or `refs`, `projectPath` or `position` | |
+| `tasks.complete`, `tasks.cancel` | `ref` or `refs` | Returns `closed`, to reopen the tasks with |
+| `tasks.uncomplete`, `tasks.uncancel` | `closed` | Works after nearby lines have changed. An unchanged next occurrence is removed |
+| `tasks.delete` | `ref` or `refs`, `includeChildren` | |
+| `tasks.toProject` | `ref`, `name`, `status`, `area`, `parent`, `sequential` | |
+| `lists.headings`, `lists.append` | `path`, and `text`, `heading` to append | Plain lines at the end of a note or of a heading's section |
+| `projects.create` | `name`, `status`, `area`, `parent`, `sequential`, `order`, `place` | Needs a template that takes answers (above). `place` is `{ before }`, `{ after }` or `{ last: true }` |
+| `projects.update` | `path`, `changes`, `place` | A change of area includes every sub-project |
+| `projects.rename` | `path`, `name` | Updates links without asking |
+| `favorites.set` | `favorites` | The whole list, in order. A saved one the snapshot leaves out, because its project or perspective is missing, is kept. No undo |
+| `settings.update` | `showOnStartDay` | The switch in Upcoming. No other setting can be changed. No undo |
+| `perspectives.create`, `.update`, `.delete` | | No undo |
+| `ui.open` | `path`, `line` | Brings Obsidian to the front |
+
+A write to several tasks changes all of them or none, with one `changeId`. Undoing a new project moves its note to the trash, but only if it hasn't been changed since.
+
 ## Perspectives
 
 A perspective is a Tasks query plus a **Group by** and an **Only available** switch. `hide`, `show`, `short mode` and `group by` lines in the query have no effect.
@@ -190,10 +218,10 @@ npm run build && npm run test-vault && node scripts/e2e.mjs
 
 `e2e.mjs` drives the real Tasks, QuickAdd and Templater with real key events. It expects a project template that asks for status then area, `## Actions` and `## Ideas & Notes` headings, and the default Purist settings.
 
-To throw the copy away, quit the test Obsidian and delete both folders (they hold a full copy of your notes and are git-ignored):
+To throw the copy away, quit the test Obsidian and delete these folders (the first two hold a full copy of your notes and are git-ignored):
 
 ```bash
-rm -rf test-vault .obsidian-test-profile
+rm -rf test-vault .obsidian-test-profile ~/.purist-test-home
 ```
 
 ## Spike results (December 2026; Tasks 8.7.0, QuickAdd 2.21.0, Templater 2.27.0)
