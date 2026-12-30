@@ -66,6 +66,7 @@ A task is the parent of the open tasks indented under it, at any depth. A projec
 - A task's *effective due* date is the earlier of its own and its parent's effective due date; its *effective start* is the later of its own and its parent's. A project's own `start` and `due` are the parent's dates for the tasks at the top of its note.
 - A date a task gets this way is shown in italics. If a task's own due date is *later* than its parent's, it shows an orange warning marker.
 - **Only available**, dimming, and the **Overdue/today** colours use the effective dates.
+- **Upcoming** also lists a task on the day it is **scheduled**, so one due later is listed on both days. The plane button (**Show start dates**) adds tasks that have only a start date, on the day they start. A task whose scheduled day has passed moves to **Today** until it is done, unless it is already under Overdue. A start date does not carry forward. Neither counts in the red and yellow pills.
 - In **Upcoming** a task is placed by its effective due date. A child due the same day as its parent stays nested under it, and one due earlier appears on its own day (with its parent's name). A due project lists the tasks that inherit its date in its dropdown. Tasks whose only date is a project's that is on hold are left out with it.
 
 **Known limitation:** perspectives are Tasks queries, which see written dates only. A query such as `due before tomorrow` does not match a task that only inherits its due date.

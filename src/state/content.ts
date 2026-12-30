@@ -175,7 +175,7 @@ export function buildContent(input: ContentInput): Content {
 			return {
 				...base,
 				title: 'Upcoming',
-				empty: 'Nothing due.',
+				empty: 'Nothing due or scheduled.',
 				// Placement has already decided which tasks stand on their own: one under a parent due the same day is not placed.
 				sections: any
 					? sections.map((s) => ({

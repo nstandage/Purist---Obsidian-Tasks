@@ -65,13 +65,41 @@ describe('upcoming', () => {
 		task({ line: 8, path: 'Templates/t.md', due: TODAY }),
 	];
 
-	it('places by due date only', () => {
+	it('places by due and scheduled date', () => {
 		const sections = upcomingSections(tasks, TODAY, layout, false);
 		expect(sections.map((s) => s.title).slice(0, 3)).toEqual(['Overdue', 'Today', 'Tomorrow']);
-		expect(sections.map((s) => s.tasks.map((t) => t.line))).toEqual([[1], [2], [3], [4]]);
+		expect(sections.map((s) => s.tasks.map((t) => t.line))).toEqual([[1], [2], [3], [6], [4]]);
 	});
 
-	it('can show start- and scheduled-only tasks on that one day', () => {
+	it('lists a task due later on its scheduled day too, but once when they are the same', () => {
+		const list = [
+			task({ line: 1, scheduled: '2026-12-15', due: '2026-12-20' }),
+			task({ line: 2, scheduled: '2026-12-15', due: '2026-12-15' }),
+		];
+		const days = upcomingSections(list, TODAY, layout, false).map((s) => [s.key, s.tasks.map((t) => t.line)]);
+		expect(days.filter(([, l]) => l?.length)).toEqual([['2026-12-15', [1, 2]], ['2026-12-20', [1]]]);
+	});
+
+	it('moves a task to today once its scheduled day has passed, unless it is overdue', () => {
+		const list = [
+			task({ line: 1, scheduled: '2026-12-01' }),
+			task({ line: 2, scheduled: '2026-12-01', due: '2026-12-20' }),
+			task({ line: 3, scheduled: '2026-12-01', due: '2026-12-02' }),
+			task({ line: 4, scheduled: '2026-12-01', due: TODAY }),
+		];
+		const days = upcomingSections(list, TODAY, layout, false).map((s) => [s.key, s.tasks.map((t) => t.line)]);
+		expect(days.filter(([, l]) => l?.length)).toEqual([['overdue', [3]], [TODAY, [1, 2, 4]], ['2026-12-20', [2]]]);
+	});
+
+	it('lists a subtask under what it is part of when both are scheduled that day', () => {
+		const top = task({ line: 1, scheduled: '2026-12-15' });
+		const middle = task({ line: 2, parentKey: top.key });
+		const list = [top, middle, task({ line: 3, parentKey: middle.key, scheduled: '2026-12-15' }), task({ line: 4, parentKey: top.key, scheduled: '2026-12-16' })];
+		const days = upcomingSections(list, TODAY, layout, false).map((s) => [s.key, s.tasks.map((t) => t.line)]);
+		expect(days.filter(([, l]) => l?.length)).toEqual([['2026-12-15', [1]], ['2026-12-16', [4]]]);
+	});
+
+	it('can show start-only tasks on that one day', () => {
 		const sections = upcomingSections(tasks, TODAY, layout, true);
 		expect(sections.map((s) => [s.key, s.tasks.map((t) => t.line)])).toEqual([
 			['overdue', [1]],
@@ -448,14 +476,14 @@ describe('grouping regressions', () => {
 });
 
 describe('upcoming regressions', () => {
-	it('shows a task on its start day when its scheduled day has passed', () => {
+	it('shows a task today, not on its start day, when its scheduled day has passed', () => {
 		const sections = upcomingSections(
 			[task({ line: 1, scheduled: '2026-12-01', start: '2026-12-15' })],
 			TODAY,
 			layout,
 			true,
 		);
-		expect(sections.map((s) => [s.key, s.tasks.length]).filter(([, n]) => n)).toEqual([['2026-12-15', 1]]);
+		expect(sections.map((s) => [s.key, s.tasks.length]).filter(([, n]) => n)).toEqual([[TODAY, 1]]);
 	});
 
 	it('prefers the scheduled day when both are ahead', () => {

@@ -54,7 +54,7 @@
 				<button
 					class="clickable-icon"
 					class:is-active={view.settings.showOnStartDay}
-					aria-label="Show on start day"
+					aria-label="Show start dates"
 					aria-pressed={view.settings.showOnStartDay}
 					use:icon={'plane-takeoff'}
 					onclick={() => host.toggleShowOnStartDay()}

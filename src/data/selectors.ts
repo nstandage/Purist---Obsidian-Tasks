@@ -69,6 +69,12 @@ function dueProjects(projects: Iterable<Project>, layout: VaultLayout): Project[
  * its parent's is not placed: it is listed under the parent, or under its project when
  * the project is due that day. An earlier one is placed on its own day. A task whose
  * date comes only from a project that is not listed (on hold, say) is left out with it.
+ *
+ * A task is also placed on the day it is scheduled, so one due later is listed twice.
+ * Once that day has passed it is placed on today, unless it is listed as overdue.
+ * With `showOnStartDay`, a task with neither date is placed on the day it starts, on
+ * that one day only. On either, a task under another that is placed that day is listed
+ * under it.
  */
 export function upcomingSections(
 	tasks: TaskItem[],
@@ -76,6 +82,7 @@ export function upcomingSections(
 	layout: VaultLayout,
 	showOnStartDay: boolean,
 	projects: Iterable<Project> = [],
+	showScheduled = true,
 ): Section[] {
 	const tomorrow = addDays(today, 1);
 	const overdue: TaskItem[] = [];
@@ -90,9 +97,16 @@ export function upcomingSections(
 	const due = dueProjects(all, layout);
 	const listed = new Set(due.map((p) => p.path));
 	const byKey = new Map(tasks.map((t) => [t.key, t]));
+	const place = (task: TaskItem, day: Day) => days.set(day, [...(days.get(day) ?? []), task]);
+	const planned: { task: TaskItem; day: Day }[] = [];
 	for (const task of tasks) {
 		if (isExcluded(task.path, layout)) continue;
-		let day = task.effectiveDue;
+		const day = task.effectiveDue;
+		if (showScheduled && task.scheduled) {
+			const late = task.scheduled < today;
+			const scheduled = late ? today : task.scheduled;
+			if (scheduled !== day && !(late && day && day < today)) planned.push({ task, day: scheduled });
+		} else if (showOnStartDay && !day && task.start && task.start >= today) planned.push({ task, day: task.start });
 		if (day) {
 			const parent = task.parentKey ? byKey.get(task.parentKey) : undefined;
 			if (parent) {
@@ -104,14 +118,17 @@ export function upcomingSections(
 					if (listed.has(project.path) || task.due === null) continue;
 				}
 			}
-		} else if (showOnStartDay) {
-			// Shown on that one day only, so a past day never becomes overdue.
-			const other = [task.scheduled, task.start].find((d) => d && d >= today);
-			if (other) day = other;
 		}
 		if (!day) continue;
 		if (day < today) overdue.push(task);
-		else days.set(day, [...(days.get(day) ?? []), task]);
+		else place(task, day);
+	}
+	const placed = new Set([...days].flatMap(([day, list]) => list.map((t) => `${day}|${t.key}`)));
+	for (const p of planned) placed.add(`${p.day}|${p.task.key}`);
+	for (const { task, day } of planned) {
+		let up = task.parentKey;
+		while (up && !placed.has(`${day}|${up}`)) up = byKey.get(up)?.parentKey ?? null;
+		if (!up) place(task, day);
 	}
 	for (const project of due) {
 		const day = project.due as Day;
@@ -160,7 +177,7 @@ export function dueCounts(
 	projects: Iterable<Project> = [],
 ): DueCounts {
 	const counts: DueCounts = { overdue: 0, today: 0 };
-	for (const section of upcomingSections(tasks, today, layout, false, projects)) {
+	for (const section of upcomingSections(tasks, today, layout, false, projects, false)) {
 		const size = section.tasks.length + (section.projects?.length ?? 0);
 		if (section.key === 'overdue') counts.overdue = size;
 		else if (section.key === today) counts.today = size;
