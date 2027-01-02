@@ -152,6 +152,7 @@ A task is named by the `ref` the snapshot gives for it. Writes return a `changeI
 | `tasks.edit` | `ref` or `refs`, `changes`, `notes`, `notesWere` | `notes` replaces the task's plain notes and leaves its subtasks alone. `notesWere` is the text you started from |
 | `tasks.move` | `ref` or `refs`, `projectPath` or `position` | |
 | `tasks.complete`, `tasks.cancel` | `ref` or `refs` | Returns `closed`, to reopen the tasks with |
+| `tasks.skip` | `ref` or `refs` | Moves a repeating task to its next date, counted from the date it has now and not from today, even with “when done”. Nothing is marked done or cancelled. Subtasks are unticked and their dates moved by the same days |
 | `tasks.uncomplete`, `tasks.uncancel` | `closed` | Works after nearby lines have changed. An unchanged next occurrence is removed |
 | `tasks.delete` | `ref` or `refs`, `includeChildren` | |
 | `tasks.toProject` | `ref`, `name`, `status`, `area`, `parent`, `sequential` | |

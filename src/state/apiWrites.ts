@@ -19,6 +19,7 @@ import {
 	moveTaskIntoProject,
 	readBlocks,
 	reopenTasks,
+	skipTasks,
 	type ClosedTask,
 	type ListHeading,
 	type Position,
@@ -188,6 +189,25 @@ export class ApiWriter {
 		return this.close(params, device, 'Cancel', (refs, fresh, closed) =>
 			cancelTasks(this.d.vault, refs, fresh.config, this.d.today(), { closed }),
 		);
+	}
+
+	/** Moves repeating tasks on to their next date, counted from the date they have now, without completing them. */
+	skip(params: unknown, device: string): Promise<WriteResult> {
+		const refs = parseRefs(params);
+		return this.d.queue.run(async () => {
+			const fresh = await this.d.fresh();
+			const found = await this.findAll(refs, fresh);
+			let done: Awaited<ReturnType<typeof skipTasks>>;
+			try {
+				done = await skipTasks(this.d.vault, found, this.d.toggle(), fresh.config);
+			} catch (error) {
+				throw asApiError(error);
+			}
+			return this.finishFieldWrites(
+				labelFor('Skip', refs.length), device, done.changes,
+				done.skipped.map((s) => ({ line: s.line, expected: s.expected, path: s.ref.path, at: s.ref.line })),
+			);
+		});
 	}
 
 	private close(

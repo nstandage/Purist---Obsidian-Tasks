@@ -6,6 +6,7 @@
 // Pure: no Obsidian here. The caller checks the result against what Tasks
 // reports after the write, because Tasks ignores a rule or date it can't read.
 
+import { isOpenTaskLine } from './cascade';
 import { parseCheckbox } from './lines';
 import { ensureGlobalFilter, removeGlobalFilter, retitleLine } from './taskLine';
 import { addDays } from './selectors';
@@ -449,13 +450,24 @@ export function recurrenceShift(before: string, after: string, config: TasksConf
  * left as written.
  */
 export function copyForRecurrence(raw: string, days: number, config: TasksConfig): string {
+	return shiftedLine(raw, days, config, false);
+}
+
+/** `copyForRecurrence` for a line that is replaced rather than copied, so it keeps its id and block link. */
+export function resetForRecurrence(raw: string, days: number, config: TasksConfig): string {
+	return shiftedLine(raw, days, config, true);
+}
+
+function shiftedLine(raw: string, days: number, config: TasksConfig, keepIdentity: boolean): string {
 	const p = parse(raw, config);
 	if (!p) return raw;
 	p.box = '[ ]';
-	p.blockLink = '';
 	setField(p, 'done', null, config);
 	setField(p, 'cancelled', null, config);
-	setField(p, 'id', null, config);
+	if (!keepIdentity) {
+		p.blockLink = '';
+		setField(p, 'id', null, config);
+	}
 	if (days !== 0) {
 		for (const kind of ['start', 'scheduled', 'due'] as const) {
 			const at = p.tokens.find((t) => t.token.kind === kind);
@@ -463,4 +475,35 @@ export function copyForRecurrence(raw: string, days: number, config: TasksConfig
 		}
 	}
 	return serialize(p);
+}
+
+const DATE_FIELDS = ['start', 'scheduled', 'due'] as const;
+type Dates = Record<(typeof DATE_FIELDS)[number], Day | null>;
+
+/**
+ * A repeating task moved on to its next occurrence without being done. `complete` returns the line(s)
+ * Tasks would leave after completing a line, and only the dates are taken from it: the rest of the
+ * task stays as written. "when done" is left out of what Tasks sees, so it counts from the task's own
+ * date and not from today.
+ */
+export function planSkip(raw: string, complete: (line: string) => string[], config: TasksConfig): { line: string; dates: Dates } {
+	const p = parse(raw, config);
+	const rule = p?.tokens.find((t) => t.token.kind === 'recurrence')?.token.value;
+	if (!p || !rule) throw new FieldError('recurrence', 'This task does not repeat, so it can’t be skipped.');
+	const was = readFields(raw, config) ?? {};
+	if (!DATE_FIELDS.some((f) => was[f])) throw new FieldError('recurrence', 'This task has no date to move, so it can’t be skipped.');
+
+	const probe = parse(raw, config) as Parsed;
+	setField(probe, 'recurrence', rule.replace(/\s+when done\s*$/i, ''), config);
+	// "On completion: delete" would hide the done line.
+	setField(probe, 'onCompletion', null, config);
+	const next = complete(serialize(probe)).find((l) => isOpenTaskLine(l, config));
+	const now = next === undefined ? null : readFields(next, config);
+	if (!next || !now) throw new FieldError('recurrence', 'This task does not repeat again after this, so it can’t be skipped.');
+
+	const dates: Dates = { start: now.start ?? null, scheduled: now.scheduled ?? null, due: now.due ?? null };
+	if (!DATE_FIELDS.some((f) => dates[f] && dates[f] !== was[f])) throw new FieldError('recurrence', 'Tasks found no later date for this task, so it was not skipped.');
+	for (const f of DATE_FIELDS) setField(p, f, dates[f], config);
+	p.box = `[${parseCheckbox(next)?.symbol ?? ' '}]`;
+	return { line: serialize(p), dates };
 }

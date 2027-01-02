@@ -138,6 +138,7 @@ export class PuristApi {
 			'changes.list': () => this.writer.changes(),
 			'tasks.complete': (p, d) => this.writer.complete(p, d),
 			'tasks.cancel': (p, d) => this.writer.cancel(p, d),
+			'tasks.skip': (p, d) => this.writer.skip(p, d),
 			'tasks.add': (p, d) => this.writer.add(p, d),
 			'tasks.edit': (p, d) => this.writer.edit(p, d),
 			'tasks.move': (p, d) => this.writer.move(p, d),

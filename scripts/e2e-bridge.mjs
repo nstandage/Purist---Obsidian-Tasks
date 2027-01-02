@@ -68,7 +68,7 @@ const LIST = 'ZZ List.md';
 const front = (extra = '') => `---\nstatus: active\narea: "[[ZZ Area]]"\n${extra}sequential: false\n---\n${settings.actionsHeading}\n`;
 const mine = {
 	[P('One')]: `${front()}- [ ] #task ZZ parent 📅 2030-01-05\n\t- [ ] #task ZZ child\n\t\t- under child\n\t- first note\n\t- second note\n- [ ] #task ZZ weekly 🔁 every week 📅 2030-01-07\n- [ ] #task ZZ plain\n- [ ] #task ZZ last\n\n${settings.notesHeading}\nSee [[ZZ Two]].\n`,
-	[P('Two')]: `${front('parent: "[[ZZ One]]"\n')}- [ ] #task ZZ other\n\n${settings.notesHeading}\n`,
+	[P('Two')]: `${front('parent: "[[ZZ One]]"\n')}- [ ] #task ZZ other\n- [ ] #task ZZ water 🔁 every week on Monday, Wednesday, Friday when done 🏁 delete 🛫 2030-01-01 📅 2030-01-02\n\t- [x] #task ZZ fill can 📅 2030-01-01 ✅ 2029-12-31\n\n${settings.notesHeading}\n`,
 	[P('Three')]: `${front('parent: "[[ZZ Two]]"\n')}\n${settings.notesHeading}\n`,
 	[P('Someday')]: `${front().replace('active', 'someday')}\n${settings.notesHeading}\n`,
 	[LIST]: `Intro\n\n## Watch\n- Alien\n\n## Seen\n`,
@@ -124,6 +124,13 @@ try {
 
 	await trip('complete several', 'tasks.complete', () => ({ refs: [ref('ZZ parent'), ref('ZZ other')] }), (r) => [r.closed.length === 2 && lines(one).filter((l) => /- \[x\]/.test(l)).length === 2, lines(one).join('\n')]);
 	await trip('cancel several', 'tasks.cancel', () => ({ refs: [ref('ZZ plain'), ref('ZZ other')] }), () => has(P('Two'), '- [-] #task ZZ other'));
+	await trip('skip counts from the listed date', 'tasks.skip', () => ({ refs: [ref('ZZ water'), ref('ZZ weekly')] }), (r) => [
+		r.tasks.length === 2 && r.tasks[0].due === '2030-01-04' && r.tasks[1].due === '2030-01-14'
+			&& has(P('Two'), 'every week on Monday, Wednesday, Friday when done 🏁 delete 🛫 2030-01-03 📅 2030-01-04\n\t- [ ] #task ZZ fill can 📅 2030-01-03\n')[0],
+		lines(P('Two')).join('\n'),
+	]);
+	const once = await call('tasks.skip', { ref: ref('ZZ plain') });
+	check('skip is refused for a task that does not repeat', once.error?.code === 'invalid_task' && !diff(start, notes()).length, JSON.stringify(once));
 	await trip('edit several', 'tasks.edit', () => ({ refs: [ref('ZZ plain'), ref('ZZ other')], changes: { due: '2030-02-01', priority: 'high' } }), (r) => [r.tasks.every((t) => t.due === '2030-02-01' && t.priority === 'high'), JSON.stringify(r)]);
 	await trip('delete several', 'tasks.delete', () => ({ refs: [ref('ZZ parent'), ref('ZZ other')], includeChildren: true }), () => [!lines(one).some((l) => /parent|child|first/.test(l)), '']);
 	await trip('move several to the Inbox', 'tasks.move', () => ({ refs: [ref('ZZ plain'), ref('ZZ other')], projectPath: null }), () => has(settings.inboxFile, '- [ ] #task ZZ plain\n- [ ] #task ZZ other'));

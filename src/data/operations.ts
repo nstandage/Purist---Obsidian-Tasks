@@ -16,7 +16,7 @@ import {
 	type Splice,
 } from './lines';
 import { isOpenTaskLine, openDescendantLines } from './cascade';
-import { copyForRecurrence, FieldError, recurrenceShift } from './taskFields';
+import { copyForRecurrence, FieldError, planSkip, recurrenceShift, resetForRecurrence, type Expected } from './taskFields';
 import { cancelLine, ensureGlobalFilter, isTaskLine, statusTypeOf } from './taskLine';
 import { noteLines, noteSplices, notesText, type NoteLine } from './taskNotes';
 import { applySplices, ConflictError, runTransaction, type FileChange, type Step, type VaultPort } from './transaction';
@@ -160,6 +160,19 @@ function closedSubtask(ref: TaskRef, toggle: Toggle, config: TasksConfig): strin
 	return completedLines(ref, toggle, config).filter((l) => !isOpenLine(l, config));
 }
 
+/** Runs `change` on every task line under a task, leaving notes and code blocks alone. */
+function mapTasksUnder(body: string[], config: TasksConfig, change: (line: string) => string): string[] {
+	let fence: string | null = null;
+	return body.map((line) => {
+		if (fence) {
+			if (fenceOf(line)?.startsWith(fence)) fence = null;
+			return line;
+		}
+		fence = fenceOf(line);
+		return isTaskLine(line, config) ? change(line) : line;
+	});
+}
+
 /**
  * The note's lines for a recurring parent that was completed together with what is under
  * it: the parent's done line, its tasks and notes all done; and the next occurrence, followed
@@ -179,15 +192,7 @@ function recurringBlock(
 	const done = result.filter((_, i) => i !== next);
 	const shift = recurrenceShift(ref.raw, fresh, config);
 	const body = block.slice(1);
-	let fence: string | null = null;
-	const copies = body.map((line) => {
-		if (fence) {
-			if (fenceOf(line)?.startsWith(fence)) fence = null;
-			return line;
-		}
-		fence = fenceOf(line);
-		return isTaskLine(line, config) ? copyForRecurrence(line, shift, config) : line;
-	});
+	const copies = mapTasksUnder(body, config, (line) => copyForRecurrence(line, shift, config));
 	const closed = body.flatMap((line, i) =>
 		under.has(ref.line + 1 + i) ? closedSubtask({ path: ref.path, line: ref.line + 1 + i, raw: line }, toggle, config) : [line],
 	);
@@ -277,6 +282,50 @@ export function cancelTasks(
 			},
 		})),
 	);
+}
+
+/** A skipped task's new line and the dates Tasks should now read from it. */
+export interface SkippedTask {
+	ref: TaskRef;
+	line: string;
+	expected: Expected;
+}
+
+/**
+ * Moves repeating tasks on to their next occurrence, counted from the date each one has. The line is
+ * rewritten where it is, with nothing marked done or cancelled. Tasks under it start again, as they do
+ * for the next occurrence of a completed one: unticked, their dates moved as far as the parent's.
+ */
+export async function skipTasks(
+	vault: VaultPort,
+	tasks: TaskRef[],
+	toggle: Toggle,
+	config: TasksConfig,
+): Promise<{ changes: FileChange[]; skipped: SkippedTask[] }> {
+	const planned = new Map<string, SkippedTask[]>();
+	const changes = await runTransaction(
+		vault,
+		[...byPath(tasks)].map(([path, refs]) => ({
+			path,
+			plan(lines: string[]) {
+				const skipped: SkippedTask[] = [];
+				const splices = groupsIn(lines, refs, config, true).map(({ root }): Splice => {
+					const { line, dates } = planSkip(root.raw, (raw) => completedLines({ ...root, raw }, toggle, config), config);
+					const end = blockEnd(lines, root.line);
+					const shift = recurrenceShift(root.raw, line, config);
+					const under = mapTasksUnder(lines.slice(root.line + 1, end), config, (l) => resetForRecurrence(l, shift, config));
+					skipped.push({ ref: root, line, expected: dates });
+					return { start: root.line, remove: end - root.line, insert: [line, ...under] };
+				});
+				planned.set(path, skipped);
+				return splices;
+			},
+		})),
+	);
+	// In the order asked for. One that is under another went with it.
+	const all = [...planned.values()].flat();
+	const skipped = tasks.flatMap((t) => all.find((s) => s.ref.path === t.path && s.ref.line === t.line) ?? []);
+	return { changes, skipped };
 }
 
 export interface Reopened {
