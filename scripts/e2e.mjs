@@ -376,6 +376,22 @@ try {
 	await nav('ZZ E2E Project');
 
 	// --- Recurring complete
+	const menuFor = async (text) => {
+		await run(`const r = (${rowJs(text)}).querySelector('.purist-text'); const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: b.x + 5, clientY: b.y + 5 }))`);
+		await until(`!!document.querySelector('.menu .purist-menu-title')`);
+		return run(`return [...document.querySelectorAll('.menu .purist-menu-title > span:first-child')].map((e) => e.innerText)`);
+	};
+	check('a task that does not repeat has no skip in its menu', !(await menuFor('e2e first action')).includes('Skip this time'));
+	await press('Escape');
+	check('a repeating task has it', (await menuFor('e2e water plants')).includes('Skip this time'));
+	await run(`[...document.querySelectorAll('.menu .menu-item')].find((e) => e.innerText.includes('Skip this time')).click()`);
+	await sleep(900);
+	const skippedNote = await read(PROJECT);
+	check('skip moves it on from the date it had, without completing it', skippedNote === projectNote.replace('2026-12-01', '2026-12-08'), skippedNote);
+	await press('z', 'meta');
+	await sleep(900);
+	check('undo of a skip restores the note', (await read(PROJECT)) === projectNote);
+
 	await select('e2e water plants');
 	await press('Space');
 	await sleep(700);

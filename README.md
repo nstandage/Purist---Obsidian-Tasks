@@ -76,6 +76,7 @@ A task is the parent of the open tasks indented under it, at any depth. A projec
 | ↑ ↓ | Move selection |
 | ⇧↑ ⇧↓, ⌘click, ⇧click | Select several |
 | Space | Complete |
+| ⇧X | Skip a repeating task this time: it moves to its next date, counted from the date it has now |
 | M | Move to a project |
 | ⌫ | Cancel (`[-]`, the task stays in the note) |
 | ⌘⌫ | Delete the line from its note |
@@ -108,7 +109,7 @@ Commands: **Open Purist**, **Process Inbox**, **Move task at cursor**. None has 
 ### Behaviour worth knowing
 
 - **Writes are checked.** If a line changed since Purist read it, nothing is written. A move writes the destination first, and is rolled back if the source then fails.
-- **Cancelling a recurring task ends it.** No next occurrence is created, the same as Tasks' own "set status to cancelled" command. (Unlike that command, Purist leaves the other fields in their original order.)
+- **Cancelling a recurring task ends it.** To leave out one time and keep it repeating, use **Skip this time**. No next occurrence is created, the same as Tasks' own "set status to cancelled" command. (Unlike that command, Purist leaves the other fields in their original order.)
 - **Delete removes the line for good,** along with any indented subtasks and notes under it. Purist asks first when that is more than one line. ⌘Z undoes it.
 - **Undo goes back 20 steps,** newest first. A step is refused, and dropped so the one before it can be undone, if the affected lines changed. Undoing "turn into project" restores the task but leaves the new note in place.
 - **A cancelled project template** (a `status` or `area` of `null`) leaves your task untouched. The half-made note stays so you can finish or delete it.

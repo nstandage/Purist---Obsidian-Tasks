@@ -225,6 +225,7 @@ export class PuristView extends ItemView {
 			});
 		// Groups: do something with it, change it, go to it, get rid of it.
 		add('complete', 'check');
+		if (tasks.every((t) => t.recurrence)) add('skip', 'skip-forward');
 		add('move', 'folder-input');
 		if (tasks.length === 1) {
 			menu.addSeparator();

@@ -13,6 +13,7 @@ import {
 	readBlocks,
 	replaceTask,
 	setProjectProperty,
+	skipTasks,
 } from '../data/operations';
 import { subtasksOf } from '../data/cascade';
 import { isLive } from '../data/selectors';
@@ -171,6 +172,16 @@ export class Actions {
 				),
 			[...fresh, ...under],
 		);
+	}
+
+	/** Moves repeating tasks on to their next date, counted from the one they have. */
+	async skip(tasks: TaskRef[]): Promise<boolean> {
+		const api = this.api();
+		if (!api || !tasks.length) return false;
+		return this.write(this.count('Skip', tasks), async () => {
+			const toggle = (line: string, path: string) => api.executeToggleTaskDoneCommand(line, path);
+			return (await skipTasks(this.vault, tasks, toggle, this.store.snapshot.config)).changes;
+		});
 	}
 
 	async cancel(tasks: TaskRef[]): Promise<boolean> {

@@ -265,6 +265,8 @@ export class ViewState {
 				return this.step(1, true);
 			case 'complete':
 				return void this.actions.complete(tasks);
+			case 'skip':
+				return void this.actions.skip(tasks);
 			case 'move':
 				return void this.actions.move(tasks);
 			case 'cancel':
