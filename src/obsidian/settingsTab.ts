@@ -21,7 +21,8 @@ type TextKey =
 	| 'onHoldStatus'
 	| 'ongoingStatus'
 	| 'newProjectChoice'
-	| 'tagsParent';
+	| 'tagsParent'
+	| 'perspectivesFile';
 
 const LABELS: Record<Action, string> = { ...LIST_ACTIONS, ...PROCESS_ACTIONS };
 
@@ -47,7 +48,7 @@ export class PuristSettingTab extends PluginSettingTab {
 			.setDesc(desc)
 			.addText((t) =>
 				t.setValue(this.settings[key]).onChange((value) => {
-					const isPath = key === 'projectsFolder' || key === 'inboxFile';
+					const isPath = key === 'projectsFolder' || key === 'inboxFile' || key === 'perspectivesFile';
 					// A blank heading would create "## " in notes, so keep the last real one.
 					if ((key === 'actionsHeading' || key === 'notesHeading') && value.trim() === '') return;
 					this.settings[key] = isPath ? cleanPath(value) : key === 'tagsParent' ? cleanTag(value) : value.trim();
@@ -159,11 +160,20 @@ export class PuristSettingTab extends PluginSettingTab {
 			cls: 'setting-item-description',
 			text: 'Queries that use "by function" need JavaScript enabled in the Tasks settings, on each device.',
 		});
+		this.text(
+			'Perspectives note',
+			'Your perspectives and favorites are kept in this note, so they sync to your other devices like any note. Use the same one on every device. It is created the next time you change a perspective or favorite. Leave blank to keep them only in Purist’s settings on this device.',
+			'perspectivesFile',
+		);
 		const list = this.settings.perspectives;
 		list.forEach((perspective, index) => {
 			const move = (by: number) => {
-				list.splice(index, 1);
-				list.splice(index + by, 0, perspective);
+				// Read again: the list may have been replaced by one from another device.
+				const next = [...this.settings.perspectives];
+				const at = next.findIndex((p) => p.id === perspective.id);
+				if (at < 0) return this.display();
+				next.splice(at + by, 0, ...next.splice(at, 1));
+				this.settings.perspectives = next;
 				this.save();
 				this.display();
 			};

@@ -1,5 +1,5 @@
-// The API's perspective methods. Perspectives live in Purist's settings (data.json),
-// so these save settings rather than writing notes. Undo does not cover them.
+// The API's perspective methods. Perspectives are part of Purist's settings, which also saves them
+// to the perspectives note (`data/sharedLists.ts`). Undo does not cover them.
 
 import { ApiError } from '../data/apiTypes';
 import {

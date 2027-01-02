@@ -1,14 +1,16 @@
-import { MarkdownView, Notice, Platform, Plugin, type Editor, type TFile } from 'obsidian';
+import { MarkdownView, Notice, Platform, Plugin, type Editor, type TAbstractFile, type TFile } from 'obsidian';
 import { renameFavoriteProject } from './data/favorites';
 import { loadSettings, type PuristSettings } from './data/settings';
 import { isTaskLine, removeGlobalFilter } from './data/taskLine';
 import { parseCheckbox } from './data/lines';
 import { Actions } from './obsidian/actions';
+import { SharedLists, sharedNotePath } from './data/sharedLists';
 import { WriteQueue } from './data/writeQueue';
 import { PuristApi } from './obsidian/api';
 import { Bridge } from './obsidian/bridge';
 import { ProcessInboxModal } from './obsidian/processModal';
 import { PuristSettingTab } from './obsidian/settingsTab';
+import { sharedNotePort } from './obsidian/sharedNote';
 import { TaskStore } from './obsidian/store';
 import { tasksStatus } from './obsidian/tasksPlugin';
 import { PuristView, VIEW_TYPE } from './obsidian/view';
@@ -21,9 +23,16 @@ export default class PuristPlugin extends Plugin {
 	api!: PuristApi;
 	/** The file exchange with the Go server. Desktop only; undefined on iPhone and iPad. */
 	bridge?: Bridge;
+	private shared!: SharedLists;
 
 	override async onload(): Promise<void> {
 		this.settings = loadSettings(await this.loadData());
+		this.shared = new SharedLists(sharedNotePort(this.app), () => this.settings, (message) => {
+			console.warn(`Purist: ${message}`);
+			new Notice(message, 10000);
+		});
+		this.shared.settingsLoaded();
+		await this.loadShared();
 		this.store = new TaskStore(this.app, () => this.settings);
 		const queue = new WriteQueue();
 		this.actions = new Actions(this.app, this.store, () => this.settings, queue);
@@ -62,18 +71,57 @@ export default class PuristPlugin extends Plugin {
 			}),
 		);
 
-		// Tasks may load after Purist.
-		this.app.workspace.onLayoutReady(() => this.store.start(this));
+		this.app.workspace.onLayoutReady(() => {
+			// Tasks may load after Purist.
+			this.store.start(this);
+			// The perspectives note, changed by sync or by hand. Obsidian reports every file as new until the layout is ready.
+			const changed = (file: TAbstractFile) => {
+				if (file.path === sharedNotePath(this.settings)) void this.sharedChanged();
+			};
+			this.registerEvent(this.app.vault.on('modify', changed));
+			this.registerEvent(this.app.vault.on('create', changed));
+			this.registerEvent(this.app.vault.on('rename', changed));
+			void this.sharedChanged();
+		});
 	}
 
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
-		this.store.refresh();
+		try {
+			// First, as it can bring in changes from another device.
+			await this.shared.save();
+		} catch (error) {
+			console.error('Purist: could not save the perspectives note', error);
+			new Notice(`Purist could not save your perspectives to “${this.settings.perspectivesFile}”.`, 10000);
+			throw error;
+		} finally {
+			await this.saveData(this.settings);
+			this.store.refresh();
+		}
+	}
+
+	/** A note that can't be read must not stop Purist from loading. */
+	private async loadShared(): Promise<boolean> {
+		try {
+			return await this.shared.load();
+		} catch (error) {
+			console.error('Purist: could not read the perspectives note', error);
+			return false;
+		}
+	}
+
+	private async sharedChanged(): Promise<void> {
+		if (await this.loadShared()) this.store.refresh();
+		// Writes only what changed here while the note could not be read or written.
+		await this.shared.save().catch((error) => console.error('Purist: could not save the perspectives note', error));
 	}
 
 	/** Settings arriving from another device (sync). */
 	override async onExternalSettingsChange(): Promise<void> {
-		this.settings = loadSettings(await this.loadData());
+		const loaded = loadSettings(await this.loadData());
+		const before = this.settings;
+		this.settings = loaded;
+		this.shared.settingsLoaded(before);
+		await this.loadShared();
 		this.store.refresh();
 	}
 

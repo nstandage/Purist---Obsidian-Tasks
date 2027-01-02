@@ -33,6 +33,8 @@ export interface PuristSettings extends VaultLayout {
 	/** Tags nested under this one are listed in the sidebar. Blank hides the section. */
 	tagsParent: string;
 	keys: Bindings;
+	/** The note perspectives and favorites are kept in, so they sync like notes do. Blank keeps them only in these settings. */
+	perspectivesFile: string;
 	perspectives: Perspective[];
 	/** Pinned to the sidebar's Favorites section, in the order they were added. */
 	favorites: Favorite[];
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: PuristSettings = {
 	confirmSubtasks: true,
 	tagsParent: 'context',
 	keys: DEFAULT_BINDINGS,
+	perspectivesFile: '6. Lists/Purist Perspectives.md',
 	perspectives: [],
 	favorites: [],
 };
@@ -80,6 +83,10 @@ function toPerspective(value: Partial<Perspective>, index: number): Perspective 
 		groupBy: value.groupBy && value.groupBy in GROUP_BY_OPTIONS ? value.groupBy : 'none',
 		onlyAvailable: value.onlyAvailable === true,
 	};
+}
+
+export function cleanPerspectives(saved: unknown): Perspective[] {
+	return Array.isArray(saved) ? saved.map(toPerspective) : [];
 }
 
 /** Vault paths as Obsidian writes them: no leading or trailing slashes. */
@@ -110,7 +117,8 @@ export function loadSettings(saved: unknown): PuristSettings {
 		confirmSubtasks: data.confirmSubtasks !== false,
 		properties: { ...DEFAULT_SETTINGS.properties, ...data.properties },
 		keys: { ...DEFAULT_BINDINGS, ...data.keys },
-		perspectives: (data.perspectives ?? []).map(toPerspective),
+		perspectivesFile: cleanPath(data.perspectivesFile ?? DEFAULT_SETTINGS.perspectivesFile),
+		perspectives: cleanPerspectives(data.perspectives),
 		favorites: cleanFavorites(data.favorites),
 	};
 }

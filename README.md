@@ -184,6 +184,17 @@ A perspective is a Tasks query plus a **Group by** and an **Only available** swi
 
 (Each ` / ` is a new line. Add `path does not include Templates` if your templates hold tasks.)
 
+### Syncing perspectives and favorites
+
+Perspectives and favorites are kept in a note, `6. Lists/Purist Perspectives.md` by default (Settings → Perspectives), so anything that syncs your notes syncs them too. Nothing under `.obsidian` has to sync.
+
+- **The note is created by your first change** to a perspective or favorite. Until then they stay in Purist's settings, where older versions kept them. Make that change on the device whose list is right.
+- **Update Purist on every device.** Older versions neither read nor write the note.
+- **Keep it where it is,** and set the same path on every device. To stop using a note, clear the setting.
+- **Changes on two devices are combined.** If both changed the same perspective, the one Purist is saving wins.
+- **If the note is damaged,** Purist says so, leaves it alone and keeps using the copy in its settings. Fix or delete the note; the next change writes a new one.
+- Other Purist settings are still per device unless your sync carries `.obsidian`.
+
 ## Development
 
 | Path | Holds |
